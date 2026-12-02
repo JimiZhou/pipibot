@@ -90,6 +90,7 @@ public struct PipiSettingsView: View {
     @State private var showAboutSheet: Bool = false
     @State private var isVersionFooterHovered: Bool = false
     @State private var showAdvancedLocalRuntime: Bool = false
+    @State private var showAdvancedSettings: Bool = false
     @State private var showLocalCLIAgentsSection: Bool = false
     @State private var showAdvancedVoiceSettings: Bool = false
     @State private var showMemorySharingDetails: Bool = false
@@ -162,7 +163,30 @@ public struct PipiSettingsView: View {
                 .padding(.top, PipiTokens.spacing20)
                 .padding(.bottom, PipiTokens.spacing12)
 
-                ForEach(PipiSettingsTab.allCases) { tab in
+                Button {
+                    withAnimation(PipiMotion.adaptive(PipiMotion.drawer, reduceMotion: reduceMotion)) {
+                        showAdvancedSettings.toggle()
+                    }
+                } label: {
+                    HStack(spacing: PipiTokens.spacing8) {
+                        Image(systemName: showAdvancedSettings ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(PipiTokens.textMuted)
+                            .frame(width: 18)
+                        Text(s.t("高级设置", "Advanced"))
+                            .font(PipiTokens.fontCaption)
+                            .foregroundStyle(PipiTokens.textSecondary)
+                        Spacer()
+                    }
+                    .padding(.horizontal, PipiTokens.spacing8)
+                    .frame(height: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                ForEach(PipiSettingsTab.allCases.filter { tab in
+                    tab == .general || showAdvancedSettings
+                }) { tab in
                     let isSelected = selectedTab == tab
                     Button {
                         selectedTab = tab
@@ -289,6 +313,9 @@ public struct PipiSettingsView: View {
             }
         }
         .preferredColorScheme(store.themeMode.colorSchemeOverride)
+        .onAppear {
+            if selectedTab != .general { showAdvancedSettings = true }
+        }
         .sheet(isPresented: $showModelEditor) {
             modelEditorSheet
                 .frame(minWidth: 500, minHeight: 460)

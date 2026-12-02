@@ -164,6 +164,52 @@ describe('PipiBot V1 Mac Resident Daemon (@pipibot/daemon)', () => {
     assert.ok(collected.includes('event: node.heartbeat'), 'expected live node.heartbeat event');
   });
 
+  test('Unified Control Center aggregates devices, agents, tasks, and local dispatch', async () => {
+    const initial = await requestJson<{
+      summary: { onlineDevices: number; availableAgents: number };
+      devices: unknown[];
+      agents: unknown[];
+      tasks: unknown[];
+    }>(baseUrl, '/api/v1/control-center');
+    assert.equal(initial.status, 200);
+    assert.ok(initial.data.summary.onlineDevices >= 1);
+    assert.ok(initial.data.summary.availableAgents >= 1);
+    assert.ok(initial.data.devices.length >= 1);
+    assert.ok(initial.data.agents.length >= 1);
+
+    const dispatch = await requestJson<{ kind: string; task: { id: string; status: string } }>(
+      baseUrl,
+      '/api/v1/control-center/dispatch',
+      {
+        method: 'POST',
+        body: JSON.stringify({ prompt: 'control center smoke test', targetNodeId: 'mac-resident', provider: 'pi' }),
+      },
+    );
+    assert.equal(dispatch.status, 202);
+    assert.equal(dispatch.data.kind, 'local');
+    assert.match(dispatch.data.task.id, /^local_/);
+
+    let observed: { status: string } | undefined;
+    for (let i = 0; i < 20; i += 1) {
+      await new Promise((resolveWait) => setTimeout(resolveWait, 40));
+      const snapshot = await requestJson<{ tasks: Array<{ id: string; status: string }> }>(baseUrl, '/api/v1/control-center');
+      observed = snapshot.data.tasks.find((task) => task.id === dispatch.data.task.id);
+      if (observed?.status === 'completed' || observed?.status === 'failed') break;
+    }
+    assert.ok(observed);
+    assert.ok(observed.status === 'completed' || observed.status === 'failed' || observed.status === 'cancelled');
+
+    const unknown = await requestJson<{ error: string }>(
+      baseUrl,
+      '/api/v1/control-center/dispatch',
+      {
+        method: 'POST',
+        body: JSON.stringify({ prompt: 'offline node', targetNodeId: 'does-not-exist' }),
+      },
+    );
+    assert.equal(unknown.status, 404);
+  });
+
   test('GET /api/v1/resources returns normalized CPU, memory, and disk telemetry', async () => {
     const response = await requestJson<{
       sampledAt: string;

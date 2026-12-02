@@ -2319,8 +2319,9 @@ export class PipiResidentServer {
         capabilities: [...node.capabilities.localHarnesses, ...node.capabilities.supportedTools],
         lastSeenAt: node.lastSeenAt,
       });
-      for (const harness of node.capabilities.localHarnesses) {
-        const id = `agent_${node.nodeId}_${harness}`;
+      if (node.nodeId === 'mac-resident') {
+        for (const harness of node.capabilities.localHarnesses) {
+          const id = `agent_${node.nodeId}_${harness}`;
         agents.set(id, {
           id,
           name: harness,
@@ -2332,6 +2333,7 @@ export class PipiResidentServer {
           status: node.activeSessionsCount > 0 ? 'working' : 'idle',
           activeTaskCount: node.activeSessionsCount,
         });
+        }
       }
     }
 

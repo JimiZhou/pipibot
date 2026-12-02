@@ -4436,6 +4436,8 @@ public final class PipiAppStore {
         case .evolutionDigestReady(let digest):
             lastDigest = digest
             understandingScore = digest.understandingScore
+        case .controlCenterUpdated:
+            Task { await refreshAllFromDaemon() }
         }
     }
 

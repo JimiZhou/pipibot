@@ -456,15 +456,15 @@ public struct PipiMissionBoardView: View {
                             .font(PipiTokens.fontHeadline)
                             .foregroundStyle(PipiTokens.textPrimary)
                         Text(s.t(
-                            "\\(snapshot.summary.activeTasks) 运行中 · \\(snapshot.summary.queuedTasks) 排队 · \\(snapshot.summary.onlineDevices) 台设备在线",
-                            "\\(snapshot.summary.activeTasks) active · \\(snapshot.summary.queuedTasks) queued · \\(snapshot.summary.onlineDevices) devices online"
+                            "\(snapshot.summary.activeTasks) 运行中 · \(snapshot.summary.queuedTasks) 排队 · \(snapshot.summary.onlineDevices) 台设备在线",
+                            "\(snapshot.summary.activeTasks) active · \(snapshot.summary.queuedTasks) queued · \(snapshot.summary.onlineDevices) devices online"
                         ))
                         .font(PipiTokens.fontCaption)
                         .foregroundStyle(PipiTokens.textMuted)
                     }
                     Spacer()
                     VStack(alignment: .trailing, spacing: 3) {
-                        Text("\\(snapshot.summary.availableAgents)")
+                        Text("\(snapshot.summary.availableAgents)")
                             .font(PipiTokens.fontTitle)
                             .foregroundStyle(PipiTokens.textPrimary)
                             .monospacedDigit()

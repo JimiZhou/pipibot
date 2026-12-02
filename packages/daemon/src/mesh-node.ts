@@ -81,6 +81,7 @@ export class PipiMeshNodeAgent {
   private activeTasks = 0;
   private heartbeatTimer?: ReturnType<typeof setInterval>;
   private streamAbort?: AbortController;
+  private readonly cancelledTaskIds = new Set<string>();
 
   constructor(options: MeshNodeOptions) {
     this.hubUrl = options.hubUrl.replace(/\/+$/, '');
@@ -201,11 +202,15 @@ export class PipiMeshNodeAgent {
               currentEvent = line.slice(6).trim();
             } else if (line.startsWith('data:')) {
               const payloadStr = line.slice(5).trim();
-              if (currentEvent === 'task.assigned' && payloadStr) {
+              if ((currentEvent === 'task.assigned' || currentEvent === 'task.cancelled') && payloadStr) {
                 try {
                   const task = JSON.parse(payloadStr) as MeshTaskRecord;
-                  // Launch in true parallel — NEVER await sequentially!
-                  void this.executeAssignedTask(task);
+                  if (currentEvent === 'task.cancelled') {
+                    this.cancelledTaskIds.add(task.taskId);
+                  } else {
+                    // Launch in true parallel — NEVER await sequentially!
+                    void this.executeAssignedTask(task);
+                  }
                 } catch {
                   // ignore malformed frame
                 }
@@ -221,6 +226,7 @@ export class PipiMeshNodeAgent {
   }
 
   private async executeAssignedTask(task: MeshTaskRecord): Promise<void> {
+    if (this.cancelledTaskIds.has(task.taskId)) return;
     this.activeTasks += 1;
     try {
       await this.postTaskEvent(task.taskId, {
@@ -237,6 +243,10 @@ export class PipiMeshNodeAgent {
 
       if (this.customExecutor) {
         const res = await this.customExecutor(task);
+        if (this.cancelledTaskIds.has(task.taskId)) {
+          await this.postTaskEvent(task.taskId, { type: 'cancelled', error: 'Cancelled by owner' });
+          return;
+        }
         for (const art of res.artifacts ?? []) {
           const uploadedId = await this.uploadArtifact(art.fileName, art.mimeType, art.contentBase64);
           if (uploadedId) {
@@ -249,6 +259,10 @@ export class PipiMeshNodeAgent {
 
       const workDir = existsSync(task.workspacePath || '') ? (task.workspacePath as string) : this.workspacePath;
       const resultText = await this.runLocalNodeExecution(task, workDir, handoffNotes);
+      if (this.cancelledTaskIds.has(task.taskId)) {
+        await this.postTaskEvent(task.taskId, { type: 'cancelled', error: 'Cancelled by owner' });
+        return;
+      }
       await this.postTaskEvent(task.taskId, { type: 'completed', text: resultText });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);

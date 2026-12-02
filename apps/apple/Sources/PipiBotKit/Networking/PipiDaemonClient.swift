@@ -308,6 +308,43 @@ public actor PipiDaemonClient {
         try await request(path: "/api/v1/fleet", method: "GET")
     }
 
+    public func fetchControlCenter() async throws -> PipiControlCenterSnapshot {
+        try await request(path: "/api/v1/control-center", method: "GET")
+    }
+
+    public func dispatchControlCenterTask(
+        prompt: String,
+        targetNodeId: String,
+        agentId: String? = nil,
+        agentName: String? = nil,
+        provider: HarnessProvider = .pi,
+        title: String? = nil,
+        mode: String = "write"
+    ) async throws -> PipiControlCenterDispatchResponse {
+        struct Body: Encodable {
+            let prompt: String
+            let targetNodeId: String
+            let agentId: String?
+            let agentName: String?
+            let provider: HarnessProvider
+            let title: String?
+            let mode: String
+        }
+        return try await request(
+            path: "/api/v1/control-center/dispatch",
+            method: "POST",
+            body: Body(prompt: prompt, targetNodeId: targetNodeId, agentId: agentId, agentName: agentName, provider: provider, title: title, mode: mode)
+        )
+    }
+
+    public func cancelControlCenterTask(id: String) async throws -> PipiControlCenterTask {
+        struct Empty: Encodable {}
+        struct Envelope: Decodable { let task: PipiControlCenterTask }
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let result: Envelope = try await request(path: "/api/v1/control-center/tasks/\(encoded)/cancel", method: "POST", body: Empty())
+        return result.task
+    }
+
     public func fetchTranscript() async throws -> TranscriptEnvelope {
         try await request(path: "/api/v1/chat/transcript", method: "GET")
     }

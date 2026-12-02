@@ -67,7 +67,7 @@ export interface MeshTaskEvent {
   seq: number;
   taskId: string;
   nodeId: string;
-  type: 'queued' | 'started' | 'progress' | 'delta' | 'artifact' | 'completed' | 'failed';
+  type: 'queued' | 'started' | 'progress' | 'delta' | 'artifact' | 'completed' | 'failed' | 'cancelled';
   text?: string;
   stepTitle?: string;
   artifactId?: string;
@@ -90,7 +90,7 @@ export interface MeshTaskRecord {
   inputArtifactIds: string[];
   outputArtifactIds: string[];
   mode: 'readonly' | 'write';
-  status: 'queued' | 'running' | 'completed' | 'failed';
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
   outputText: string;
   error?: string;
   events: MeshTaskEvent[];
@@ -355,6 +355,7 @@ export class MeshHubManager {
     task.updatedAt = now;
 
     const node = this.nodes.get(task.targetNodeId);
+    const wasActive = task.status === 'running';
     if (payload.type === 'started') {
       task.status = 'running';
       if (node) {
@@ -376,10 +377,10 @@ export class MeshHubManager {
         node.activeTaskCount = Math.max(0, node.activeTaskCount - 1);
         node.status = node.activeTaskCount > 0 ? 'busy' : 'online';
       }
-    } else if (payload.type === 'failed') {
-      task.status = 'failed';
-      task.error = payload.error ?? payload.text ?? 'Remote execution failed';
-      if (node) {
+    } else if (payload.type === 'failed' || payload.type === 'cancelled') {
+      task.status = payload.type === 'cancelled' ? 'cancelled' : 'failed';
+      task.error = payload.error ?? payload.text ?? (payload.type === 'cancelled' ? 'Cancelled by owner' : 'Remote execution failed');
+      if (node && wasActive) {
         node.activeTaskCount = Math.max(0, node.activeTaskCount - 1);
         node.status = node.activeTaskCount > 0 ? 'busy' : 'online';
       }
@@ -389,7 +390,7 @@ export class MeshHubManager {
     if (listeners && listeners.size > 0) {
       for (const res of listeners) {
         this.writeSse(res, 'task.event', event);
-        if (payload.type === 'completed' || payload.type === 'failed') {
+        if (payload.type === 'completed' || payload.type === 'failed' || payload.type === 'cancelled') {
           this.writeSse(res, 'task.done', task);
           try {
             res.end();
@@ -408,6 +409,44 @@ export class MeshHubManager {
     return this.tasks.get(taskId);
   }
 
+  /** Cancel a queued or running task from any paired client. */
+  public cancelTask(taskId: string, reason = 'Cancelled by owner'): MeshTaskRecord | null {
+    const task = this.tasks.get(taskId);
+    if (!task || task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled') return null;
+
+    const wasActive = task.status === 'running';
+    const now = new Date().toISOString();
+    task.status = 'cancelled';
+    task.error = reason;
+    task.updatedAt = now;
+    const event: MeshTaskEvent = {
+      seq: task.events.length + 1,
+      taskId,
+      nodeId: task.targetNodeId,
+      type: 'cancelled',
+      error: reason,
+      timestamp: now,
+    };
+    task.events.push(event);
+    if (wasActive) {
+      const node = this.nodes.get(task.targetNodeId);
+      if (node) {
+        node.activeTaskCount = Math.max(0, node.activeTaskCount - 1);
+        node.status = node.activeTaskCount > 0 ? 'busy' : 'online';
+      }
+    }
+    for (const stream of this.nodeStreams.get(task.targetNodeId) ?? []) {
+      this.writeSse(stream, 'task.cancelled', task);
+    }
+    for (const res of this.taskStreams.get(taskId) ?? []) {
+      this.writeSse(res, 'task.event', event);
+      this.writeSse(res, 'task.done', task);
+      try { res.end(); } catch { /* ignore closed clients */ }
+    }
+    this.taskStreams.delete(taskId);
+    return task;
+  }
+
   public listRecentTasks(limit = 30): MeshTaskRecord[] {
     return Array.from(this.tasks.values())
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
@@ -420,7 +459,7 @@ export class MeshHubManager {
     for (const ev of task.events) {
       this.writeSse(res, 'task.event', ev);
     }
-    if (task.status === 'completed' || task.status === 'failed') {
+    if (task.status === 'completed' || task.status === 'failed' || task.status === 'cancelled') {
       this.writeSse(res, 'task.done', task);
       res.end();
       return true;

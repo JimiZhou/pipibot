@@ -373,7 +373,7 @@ export class MeshHubManager {
       if (payload.text && payload.text.trim()) {
         task.outputText = payload.text;
       }
-      if (node) {
+      if (node && wasActive) {
         node.activeTaskCount = Math.max(0, node.activeTaskCount - 1);
         node.status = node.activeTaskCount > 0 ? 'busy' : 'online';
       }

@@ -1235,6 +1235,82 @@ export interface BoardSnapshot {
 }
 
 // ---------------------------------------------------------------------------
+// 13. Unified Control Center contracts
+//
+// Every client consumes this compact projection instead of stitching together
+// board, mesh, outcome, and cloud-teammate APIs independently.
+// ---------------------------------------------------------------------------
+
+export type ControlCenterTaskStatus =
+  | 'queued'
+  | 'running'
+  | 'waiting'
+  | 'needs_you'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export type ControlCenterTaskSource = 'board' | 'mesh' | 'outcome' | 'local';
+
+export interface ControlCenterDevice {
+  id: string;
+  name: string;
+  platform: string;
+  arch?: string;
+  status: 'online' | 'busy' | 'degraded' | 'sleeping' | 'offline';
+  agentCount: number;
+  activeTaskCount: number;
+  capabilities: string[];
+  lastSeenAt?: string;
+}
+
+export interface ControlCenterAgent {
+  id: string;
+  name: string;
+  role: string;
+  deviceId: string;
+  deviceName: string;
+  source: 'local' | 'mesh' | 'cloud';
+  harnesses: HarnessProvider[];
+  status: 'idle' | 'working' | 'needs_you' | 'offline';
+  activeTaskCount: number;
+}
+
+export interface ControlCenterTask {
+  id: string;
+  source: ControlCenterTaskSource;
+  title: string;
+  prompt?: string;
+  status: ControlCenterTaskStatus;
+  deviceId?: string;
+  deviceName?: string;
+  agentId?: string;
+  agentName?: string;
+  provider?: HarnessProvider;
+  progress?: string;
+  linkedId?: string;
+  cancelable: boolean;
+  createdAt: string;
+  updatedAt: string;
+  error?: string;
+}
+
+export interface ControlCenterSnapshot {
+  updatedAt: string;
+  summary: {
+    activeTasks: number;
+    queuedTasks: number;
+    waitingTasks: number;
+    needsYouTasks: number;
+    onlineDevices: number;
+    availableAgents: number;
+  };
+  devices: ControlCenterDevice[];
+  agents: ControlCenterAgent[];
+  tasks: ControlCenterTask[];
+}
+
+// ---------------------------------------------------------------------------
 // 13. Brigade AI Teammate Contracts: Stacked Subscriptions, 24/7 Cloud & Isolated Browsers
 // ---------------------------------------------------------------------------
 

@@ -4365,6 +4365,15 @@ public final class PipiAppStore {
         }
     }
 
+    public func cancelControlCenterTask(id: String) async {
+        do {
+            _ = try await client.cancelControlCenterTask(id: id)
+            await refreshAllFromDaemon()
+        } catch {
+            noticeBanner = strings.t("任务已离线，稍后会自动同步状态", "The task is offline. Its state will sync when the host reconnects.")
+        }
+    }
+
     private func listenSseLoop() async {
         while !Task.isCancelled {
             do {

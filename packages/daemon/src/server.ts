@@ -25,7 +25,6 @@ import type {
   BoardTaskStatus,
   BoardThreadKind,
   ByokProviderConfig,
-  ControlCenterAgent,
   ControlCenterDevice,
   ControlCenterSnapshot,
   ControlCenterTask,

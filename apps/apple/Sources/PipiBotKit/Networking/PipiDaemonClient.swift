@@ -159,6 +159,7 @@ public enum PipiSseEvent: Sendable {
     case cueSuggestion(CueSuggestion)
     case nodeHeartbeat(FleetNodeTelemetry)
     case evolutionDigestReady(EvolutionSummary)
+    case controlCenterUpdated
 }
 
 public actor PipiDaemonClient {
@@ -482,6 +483,8 @@ public actor PipiDaemonClient {
         case "evolution.digest_ready":
             guard let p = try? decoder.decode(EvolutionSummary.self, from: data) else { return nil }
             return .evolutionDigestReady(p)
+        case "control.task.updated", "mesh.task.event":
+            return .controlCenterUpdated
         default:
             return nil
         }

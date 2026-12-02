@@ -943,7 +943,7 @@ export async function initApp() {
     const agents = (cc.agents || []).filter((agent) => agent.status !== 'offline');
     const tasks = (cc.tasks || []).filter((task) => ['queued', 'running', 'waiting', 'needs_you'].includes(task.status)).slice(0, 6);
     const agentOptions = agents.length > 0 ? agents : [{ id: 'agent_local_pi', name: 'Pi', deviceId: 'mac-resident', deviceName: '本机 Mac', harnesses: ['pi'], status: 'idle' }];
-    return \`
+    return `
       <section class="pipi-control-center" aria-label="全局任务中心">
         <div class="pipi-list-card-head">
           <div>
@@ -955,13 +955,13 @@ export async function initApp() {
         <form id="control-center-form" style="display:flex;gap:8px;align-items:center;margin-top:8px;">
           <input class="pipi-input" id="control-center-prompt" type="text" placeholder="让任意设备上的 Agent 开始工作…" ${state.liveDaemon ? '' : 'disabled'} />
           <select class="pipi-input" id="control-center-agent" aria-label="选择设备 Agent" ${state.liveDaemon ? '' : 'disabled'}>
-            ${agentOptions.map((agent) => \`<option value="${escapeHtml(agent.id)}">${escapeHtml(agent.name)} · ${escapeHtml(agent.deviceName || '设备')}</option>\`).join('')}
+            ${agentOptions.map((agent) => `<option value="${escapeHtml(agent.id)}">${escapeHtml(agent.name)} · ${escapeHtml(agent.deviceName || '设备')}</option>`).join('')}
           </select>
           <button class="pipi-btn pipi-btn-primary pipi-btn-desktop" type="submit" ${state.liveDaemon ? '' : 'disabled'}>派发</button>
         </form>
-        ${tasks.length > 0 ? \`
+        ${tasks.length > 0 ? `
           <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
-            ${tasks.map((task) => \`
+            ${tasks.map((task) => `
               <div class="pipi-list-card" style="padding:9px 10px;">
                 <div class="pipi-list-card-head">
                   <div>
@@ -970,15 +970,15 @@ export async function initApp() {
                   </div>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <span class="pipi-pill ${task.status === 'needs_you' ? 'is-warn' : 'is-ok'} mono">${controlTaskStatusLabel(task.status)}</span>
-                    ${task.cancelable ? \`<button class="pipi-btn pipi-btn-desktop" data-control-cancel="${escapeHtml(task.id)}" type="button">停止</button>\` : ''}
+                    ${task.cancelable ? `<button class="pipi-btn pipi-btn-desktop" data-control-cancel="${escapeHtml(task.id)}" type="button">停止</button>` : ''}
                   </div>
                 </div>
               </div>
-            \`).join('')}
+            `).join('')}
           </div>
-        \` : ''}
+        ` : ''}
       </section>
-    \`;
+    `;
   }
 
   function renderOutcomesTab(container) {

@@ -2307,7 +2307,7 @@ export class PipiResidentServer {
     const agents = new Map<string, ControlCenterAgent>();
 
     for (const node of fleetNodes) {
-      const deviceStatus = node.vitality === 'busy' ? 'busy' : node.vitality;
+      const deviceStatus = node.vitality === 'alive' ? 'online' : node.vitality;
       devices.set(node.nodeId, {
         id: node.nodeId,
         name: node.displayName,

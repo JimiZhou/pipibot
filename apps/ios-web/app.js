@@ -48,6 +48,12 @@ function createSeedState() {
       ],
       events: [],
     },
+    controlCenter: {
+      summary: { activeTasks: 0, queuedTasks: 0, waitingTasks: 0, needsYouTasks: 0, onlineDevices: 0, availableAgents: 0 },
+      devices: [],
+      agents: [],
+      tasks: [],
+    },
     selectedHarness: 'pi',
     avatarState: 'ambient-breathe',
     avatarExpression: 'happy',
@@ -385,6 +391,7 @@ export async function initApp() {
 
   const { PipiAvatar } = await import(avatarModuleUrl);
   const state = createSeedState();
+  const isZh = (navigator.language || 'zh-CN').toLowerCase().startsWith('zh');
   const $ = (sel) => document.querySelector(sel);
   const params = new URLSearchParams(window.location.search);
   const tabParam = params.get('tab');
@@ -667,7 +674,7 @@ export async function initApp() {
 
   async function refreshAllDaemonData() {
     if (!state.liveDaemon) return;
-    const [outRes, decRes, cueRes, fleetRes, memRes, chatRes, boardRes] = await Promise.allSettled([
+    const [outRes, decRes, cueRes, fleetRes, memRes, chatRes, boardRes, controlRes] = await Promise.allSettled([
       apiFetch('/api/v1/outcomes'),
       apiFetch('/api/v1/decisions?status=pending'),
       apiFetch('/api/v1/cue'),
@@ -675,6 +682,7 @@ export async function initApp() {
       apiFetch('/api/v1/memory'),
       apiFetch('/api/v1/chat/transcript'),
       apiFetch('/api/v1/board'),
+      apiFetch('/api/v1/control-center'),
     ]);
 
     if (outRes.status === 'fulfilled' && Array.isArray(outRes.value.outcomes)) {
@@ -713,6 +721,9 @@ export async function initApp() {
         };
       }
     }
+    if (controlRes.status === 'fulfilled' && controlRes.value) {
+      state.controlCenter = controlRes.value;
+    }
     renderAll();
   }
 
@@ -729,7 +740,7 @@ export async function initApp() {
       }
     });
 
-    const reloadEvents = ['outcome.update', 'decision.needs_you', 'decision.resolved', 'cue.suggestion', 'node.heartbeat', 'evolution.digest_ready', 'board.event'];
+    const reloadEvents = ['outcome.update', 'decision.needs_you', 'decision.resolved', 'cue.suggestion', 'node.heartbeat', 'evolution.digest_ready', 'board.event', 'control.task.updated', 'mesh.task.event'];
     for (const evtName of reloadEvents) {
       es.addEventListener(evtName, () => {
         void refreshAllDaemonData();
@@ -893,6 +904,83 @@ export async function initApp() {
     renderAll();
   }
 
+  function controlTaskStatusLabel(status) {
+    const labels = { queued: '排队中', running: '运行中', waiting: '等待中', needs_you: '待确认', completed: '已完成', failed: '失败', cancelled: '已取消' };
+    return labels[status] || status;
+  }
+
+  async function handleControlDispatch() {
+    const promptInput = $('#control-center-prompt');
+    const agentSelect = $('#control-center-agent');
+    const prompt = promptInput?.value?.trim() || '';
+    if (!prompt || !state.liveDaemon) return;
+    const agent = state.controlCenter.agents.find((item) => item.id === agentSelect?.value) || state.controlCenter.agents.find((item) => item.status !== 'offline');
+    try {
+      await apiFetch('/api/v1/control-center/dispatch', {
+        method: 'POST',
+        body: JSON.stringify({ prompt, title: prompt.slice(0, 72), targetNodeId: agent?.deviceId || 'mac-resident', agentId: agent?.id, agentName: agent?.name, provider: agent?.harnesses?.[0] || state.selectedHarness }),
+      });
+      if (promptInput) promptInput.value = '';
+      await refreshAllDaemonData();
+    } catch {
+      // Keep the composer usable when the selected device goes offline.
+    }
+  }
+
+  async function handleControlCancel(taskId) {
+    if (!state.liveDaemon || !taskId) return;
+    try {
+      await apiFetch('/api/v1/control-center/tasks/' + encodeURIComponent(taskId) + '/cancel', { method: 'POST', body: '{}' });
+      await refreshAllDaemonData();
+    } catch {
+      // The next SSE refresh will reconcile the task state.
+    }
+  }
+
+  function renderControlCenterPanel() {
+    const cc = state.controlCenter || { summary: {}, agents: [], tasks: [] };
+    const summary = cc.summary || {};
+    const agents = (cc.agents || []).filter((agent) => agent.status !== 'offline');
+    const tasks = (cc.tasks || []).filter((task) => ['queued', 'running', 'waiting', 'needs_you'].includes(task.status)).slice(0, 6);
+    const agentOptions = agents.length > 0 ? agents : [{ id: 'agent_local_pi', name: 'Pi', deviceId: 'mac-resident', deviceName: '本机 Mac', harnesses: ['pi'], status: 'idle' }];
+    return \`
+      <section class="pipi-control-center" aria-label="全局任务中心">
+        <div class="pipi-list-card-head">
+          <div>
+            <div class="pipi-list-card-title">全局任务</div>
+            <div class="pipi-list-card-sub">${Number(summary.activeTasks || 0)} 运行中 · ${Number(summary.queuedTasks || 0)} 排队 · ${Number(summary.onlineDevices || 0)} 台设备在线</div>
+          </div>
+          <span class="pipi-pill ${Number(summary.needsYouTasks || 0) > 0 ? 'is-warn' : 'is-ok'} mono">${Number(summary.needsYouTasks || 0)} 待确认</span>
+        </div>
+        <form id="control-center-form" style="display:flex;gap:8px;align-items:center;margin-top:8px;">
+          <input class="pipi-input" id="control-center-prompt" type="text" placeholder="让任意设备上的 Agent 开始工作…" ${state.liveDaemon ? '' : 'disabled'} />
+          <select class="pipi-input" id="control-center-agent" aria-label="选择设备 Agent" ${state.liveDaemon ? '' : 'disabled'}>
+            ${agentOptions.map((agent) => \`<option value="${escapeHtml(agent.id)}">${escapeHtml(agent.name)} · ${escapeHtml(agent.deviceName || '设备')}</option>\`).join('')}
+          </select>
+          <button class="pipi-btn pipi-btn-primary pipi-btn-desktop" type="submit" ${state.liveDaemon ? '' : 'disabled'}>派发</button>
+        </form>
+        ${tasks.length > 0 ? \`
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:10px;">
+            ${tasks.map((task) => \`
+              <div class="pipi-list-card" style="padding:9px 10px;">
+                <div class="pipi-list-card-head">
+                  <div>
+                    <div class="pipi-list-card-title">${escapeHtml(task.title)}</div>
+                    <div class="pipi-list-card-sub">${escapeHtml(task.agentName || task.deviceName || 'PiPiBot')} · ${escapeHtml(task.progress || '')}</div>
+                  </div>
+                  <div style="display:flex;align-items:center;gap:6px;">
+                    <span class="pipi-pill ${task.status === 'needs_you' ? 'is-warn' : 'is-ok'} mono">${controlTaskStatusLabel(task.status)}</span>
+                    ${task.cancelable ? \`<button class="pipi-btn pipi-btn-desktop" data-control-cancel="${escapeHtml(task.id)}" type="button">停止</button>\` : ''}
+                  </div>
+                </div>
+              </div>
+            \`).join('')}
+          </div>
+        \` : ''}
+      </section>
+    \`;
+  }
+
   function renderOutcomesTab(container) {
     const channels = state.board?.channels || [];
     const allThreads = state.board?.threads || [];
@@ -900,6 +988,7 @@ export async function initApp() {
     const visibleThreads = filter === 'all' ? allThreads : allThreads.filter((t) => t.channelSlug === filter);
 
     container.innerHTML = `
+      ${renderControlCenterPanel()}
       <div style="display:flex;justify-content:space-between;align-items:center;">
         <span style="font-size:16px;font-weight:500;">${isZh ? `协同任务板 (${visibleThreads.length})` : `Board (${visibleThreads.length})`}</span>
         <span class="mono" style="font-size:11px;color:var(--pipi-text-muted);">${state.liveDaemon ? (isZh ? '实时同步' : 'Live') : (isZh ? '本地预览' : 'Preview')}</span>
@@ -962,6 +1051,11 @@ export async function initApp() {
         </article>
       `).join('')}
     `;
+
+    $('#control-center-form')?.addEventListener('submit', (e) => { e.preventDefault(); void handleControlDispatch(); });
+    container.querySelectorAll('[data-control-cancel]').forEach((btn) => {
+      btn.addEventListener('click', () => void handleControlCancel(btn.dataset.controlCancel));
+    });
 
     container.querySelectorAll('[data-board-ch]').forEach((btn) => {
       btn.addEventListener('click', () => {

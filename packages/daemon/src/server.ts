@@ -1645,7 +1645,7 @@ export class PipiResidentServer {
         return;
       }
 
-      const controlTaskCancelMatch = pathname.match(/^\\/api\\/v1\\/control-center\\/tasks\\/([^/]+)\\/cancel$/);
+      const controlTaskCancelMatch = pathname.match(/^\/api\/v1\/control-center\/tasks\/([^/]+)\/cancel$/);
       if (method === 'POST' && controlTaskCancelMatch?.[1]) {
         const taskId = decodeURIComponent(controlTaskCancelMatch[1]);
         const local = this.controlCenterTasks.get(taskId);

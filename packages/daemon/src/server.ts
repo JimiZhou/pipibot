@@ -1533,6 +1533,7 @@ export class PipiResidentServer {
           sentinelIssues: this.sentinelIssues,
           triggers: this.eventTriggers.listRoutines().map((r) => ({ id: r.id, title: r.title, enabled: r.enabled })),
           board: this.boardEngine.snapshot(),
+          controlCenter: this.buildControlCenterSnapshot(),
           usageSummary: { todayTokens: 0, todayCostUSD: 0 },
         });
         return;

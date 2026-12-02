@@ -1582,7 +1582,9 @@ export class PipiResidentServer {
             taskId: dispatched.task.taskId,
             status: dispatched.task.status,
           });
-          this.sendJson(res, 202, { kind: 'mesh', task: dispatched.task, snapshot: this.buildControlCenterSnapshot() });
+          const meshSnapshot = this.buildControlCenterSnapshot();
+          const controlTask = meshSnapshot.tasks.find((task) => task.id === dispatched.task.taskId);
+          this.sendJson(res, 202, { kind: 'mesh', task: controlTask, snapshot: meshSnapshot });
           return;
         }
         if (targetNodeId !== 'mac-resident' && !targetMeshNode) {

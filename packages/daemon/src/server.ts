@@ -2324,17 +2324,17 @@ export class PipiResidentServer {
       if (node.nodeId === 'mac-resident') {
         for (const harness of node.capabilities.localHarnesses) {
           const id = `agent_${node.nodeId}_${harness}`;
-        agents.set(id, {
-          id,
-          name: harness,
-          role: `本机 ${harness} 引擎`,
-          deviceId: node.nodeId,
-          deviceName: node.displayName,
-          source: 'local',
-          harnesses: [harness],
-          status: node.activeSessionsCount > 0 ? 'working' : 'idle',
-          activeTaskCount: node.activeSessionsCount,
-        });
+          agents.set(id, {
+            id,
+            name: harness,
+            role: `本机 ${harness} 引擎`,
+            deviceId: node.nodeId,
+            deviceName: node.displayName,
+            source: 'local',
+            harnesses: [harness],
+            status: node.activeSessionsCount > 0 ? 'working' : 'idle',
+            activeTaskCount: node.activeSessionsCount,
+          });
         }
       }
     }

@@ -61,6 +61,71 @@ public struct FleetEnvelope: Codable, Sendable {
     public let cloudflare: CloudflareTunnelStatus
 }
 
+public struct PipiControlCenterSummary: Codable, Sendable {
+    public let activeTasks: Int
+    public let queuedTasks: Int
+    public let waitingTasks: Int
+    public let needsYouTasks: Int
+    public let onlineDevices: Int
+    public let availableAgents: Int
+}
+
+public struct PipiControlCenterDevice: Codable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let platform: String
+    public let arch: String?
+    public let status: String
+    public let agentCount: Int
+    public let activeTaskCount: Int
+    public let capabilities: [String]
+    public let lastSeenAt: String?
+}
+
+public struct PipiControlCenterAgent: Codable, Identifiable, Sendable {
+    public let id: String
+    public let name: String
+    public let role: String
+    public let deviceId: String
+    public let deviceName: String
+    public let source: String
+    public let harnesses: [HarnessProvider]
+    public let status: String
+    public let activeTaskCount: Int
+}
+
+public struct PipiControlCenterTask: Codable, Identifiable, Sendable {
+    public let id: String
+    public let source: String
+    public let title: String
+    public let prompt: String?
+    public let status: String
+    public let deviceId: String?
+    public let deviceName: String?
+    public let agentId: String?
+    public let agentName: String?
+    public let provider: HarnessProvider?
+    public let progress: String?
+    public let linkedId: String?
+    public let cancelable: Bool
+    public let createdAt: String
+    public let updatedAt: String
+    public let error: String?
+}
+
+public struct PipiControlCenterSnapshot: Codable, Sendable {
+    public let updatedAt: String
+    public let summary: PipiControlCenterSummary
+    public let devices: [PipiControlCenterDevice]
+    public let agents: [PipiControlCenterAgent]
+    public let tasks: [PipiControlCenterTask]
+}
+
+public struct PipiControlCenterDispatchResponse: Codable, Sendable {
+    public let kind: String
+    public let task: PipiControlCenterTask
+}
+
 public struct TranscriptEntryDTO: Codable, Sendable {
     public let id: String
     public let role: String
@@ -94,6 +159,7 @@ public enum PipiSseEvent: Sendable {
     case cueSuggestion(CueSuggestion)
     case nodeHeartbeat(FleetNodeTelemetry)
     case evolutionDigestReady(EvolutionSummary)
+    case controlCenterUpdated
 }
 
 public actor PipiDaemonClient {
@@ -243,6 +309,43 @@ public actor PipiDaemonClient {
         try await request(path: "/api/v1/fleet", method: "GET")
     }
 
+    public func fetchControlCenter() async throws -> PipiControlCenterSnapshot {
+        try await request(path: "/api/v1/control-center", method: "GET")
+    }
+
+    public func dispatchControlCenterTask(
+        prompt: String,
+        targetNodeId: String,
+        agentId: String? = nil,
+        agentName: String? = nil,
+        provider: HarnessProvider = .pi,
+        title: String? = nil,
+        mode: String = "write"
+    ) async throws -> PipiControlCenterDispatchResponse {
+        struct Body: Encodable {
+            let prompt: String
+            let targetNodeId: String
+            let agentId: String?
+            let agentName: String?
+            let provider: HarnessProvider
+            let title: String?
+            let mode: String
+        }
+        return try await request(
+            path: "/api/v1/control-center/dispatch",
+            method: "POST",
+            body: Body(prompt: prompt, targetNodeId: targetNodeId, agentId: agentId, agentName: agentName, provider: provider, title: title, mode: mode)
+        )
+    }
+
+    public func cancelControlCenterTask(id: String) async throws -> PipiControlCenterTask {
+        struct Empty: Encodable {}
+        struct Envelope: Decodable { let task: PipiControlCenterTask }
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let result: Envelope = try await request(path: "/api/v1/control-center/tasks/\(encoded)/cancel", method: "POST", body: Empty())
+        return result.task
+    }
+
     public func fetchTranscript() async throws -> TranscriptEnvelope {
         try await request(path: "/api/v1/chat/transcript", method: "GET")
     }
@@ -380,6 +483,8 @@ public actor PipiDaemonClient {
         case "evolution.digest_ready":
             guard let p = try? decoder.decode(EvolutionSummary.self, from: data) else { return nil }
             return .evolutionDigestReady(p)
+        case "control.task.updated", "mesh.task.event":
+            return .controlCenterUpdated
         default:
             return nil
         }

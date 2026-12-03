@@ -886,3 +886,35 @@ body.is-pwa-only .iphone-companion {
     border-radius: 0;
   }
 }
+
+
+/* Unified Control Center: one quiet surface for dispatch and live work. */
+.pipi-control-center {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--pipi-border-subtle);
+  border-radius: 12px;
+  background: var(--pipi-bg-surface);
+}
+.pipi-control-center .pipi-list-card {
+  border-color: var(--pipi-border-subtle);
+  background: var(--pipi-bg-elevated);
+}
+.pipi-control-center select.pipi-input {
+  width: 132px;
+  flex: 0 0 132px;
+}
+@media (max-width: 520px) {
+  .pipi-control-center form {
+    flex-wrap: wrap;
+  }
+  .pipi-control-center form .pipi-input:first-child {
+    flex: 1 1 100%;
+  }
+  .pipi-control-center select.pipi-input {
+    flex: 1 1 auto;
+    width: auto;
+  }
+}

@@ -25,6 +25,9 @@ import type {
   BoardTaskStatus,
   BoardThreadKind,
   ByokProviderConfig,
+  ControlCenterDevice,
+  ControlCenterSnapshot,
+  ControlCenterTask,
   EvolutionSummary,
   FleetNodeTelemetry,
   HarnessActivityPulse,
@@ -210,6 +213,12 @@ export class PipiResidentServer {
   private appliedTemplates: PortableTemplate[] = [];
   private sentinelSamples: SentinelSample[] = [];
   private sentinelIssues: SentinelIssue[] = [];
+  private controlCenterTasks = new Map<string, {
+    task: ControlCenterTask;
+    prompt: string;
+    provider: HarnessProvider;
+    cancelled: boolean;
+  }>();
 
   private server?: Server;
   private boundPort = 0;
@@ -513,6 +522,8 @@ export class PipiResidentServer {
             cue: '/api/v1/cue',
             fleet: '/api/v1/fleet',
             chat: '/api/v1/chat/turn',
+            controlCenter: '/api/v1/control-center',
+            controlCenterDispatch: '/api/v1/control-center/dispatch',
             memory: '/api/v1/memory',
             launchdPlist: '/api/v1/launchd-plist',
             systemdService: '/api/v1/systemd-service',
@@ -1521,8 +1532,147 @@ export class PipiResidentServer {
           sentinelIssues: this.sentinelIssues,
           triggers: this.eventTriggers.listRoutines().map((r) => ({ id: r.id, title: r.title, enabled: r.enabled })),
           board: this.boardEngine.snapshot(),
+          controlCenter: this.buildControlCenterSnapshot(),
           usageSummary: { todayTokens: 0, todayCostUSD: 0 },
         });
+        return;
+      }
+
+      // Unified cross-device / cross-agent read model and dispatch API.
+      if (method === 'GET' && pathname === '/api/v1/control-center') {
+        this.sendJson(res, 200, this.buildControlCenterSnapshot());
+        return;
+      }
+
+      if (method === 'POST' && pathname === '/api/v1/control-center/dispatch') {
+        const body = await this.readJsonBody<{
+          title?: string;
+          prompt?: string;
+          targetNodeId?: string;
+          agentId?: string;
+          agentName?: string;
+          provider?: HarnessProvider;
+          sessionId?: string;
+          mode?: 'readonly' | 'write';
+        }>(req);
+        const prompt = body.prompt?.trim() ?? '';
+        if (!prompt) {
+          this.sendJson(res, 400, { error: 'prompt is required' });
+          return;
+        }
+
+        const targetNodeId = body.targetNodeId?.trim() || 'mac-resident';
+        const provider = body.provider ?? 'pi';
+        const targetMeshNode = this.meshHub.findNode(targetNodeId);
+        if (targetNodeId !== 'mac-resident' && targetMeshNode) {
+          const dispatched = this.meshHub.dispatchTask({
+            targetNodeId: targetMeshNode.nodeId,
+            prompt,
+            botId: body.agentId,
+            botName: body.agentName,
+            preferredCli: provider === 'byok' ? undefined : provider,
+            mode: body.mode ?? 'write',
+          });
+          if (!dispatched.ok) {
+            this.sendJson(res, 409, { error: dispatched.error });
+            return;
+          }
+          this.broadcastSse('control.task.updated', {
+            source: 'mesh',
+            taskId: dispatched.task.taskId,
+            status: dispatched.task.status,
+          });
+          const meshSnapshot = this.buildControlCenterSnapshot();
+          const controlTask = meshSnapshot.tasks.find((task) => task.id === dispatched.task.taskId);
+          this.sendJson(res, 202, { kind: 'mesh', task: controlTask, snapshot: meshSnapshot });
+          return;
+        }
+        if (targetNodeId !== 'mac-resident' && !targetMeshNode) {
+          this.sendJson(res, 404, { error: `Unknown or offline device: ${targetNodeId}` });
+          return;
+        }
+
+        const taskId = `local_${randomUUID().slice(0, 10)}`;
+        const now = new Date().toISOString();
+        const task: ControlCenterTask = {
+          id: taskId,
+          source: 'local',
+          title: body.title?.trim() || prompt.slice(0, 72),
+          prompt,
+          status: 'queued',
+          deviceId: 'mac-resident',
+          deviceName: '本机 Mac',
+          agentId: body.agentId || `agent_local_${provider}`,
+          agentName: body.agentName || provider,
+          provider,
+          progress: '已加入本机队列',
+          cancelable: true,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const localState = { task, prompt, provider, cancelled: false };
+        this.controlCenterTasks.set(taskId, localState);
+        this.broadcastSse('control.task.updated', task);
+
+        void (async () => {
+          task.status = 'running';
+          task.progress = '正在执行';
+          task.updatedAt = new Date().toISOString();
+          this.broadcastSse('control.task.updated', task);
+          try {
+            const result = await this.executeChatTurn({
+              prompt,
+              sessionId: body.sessionId?.trim() || `control-${taskId}`,
+              provider,
+              useLiveHarness: false,
+            });
+            if (localState.cancelled) return;
+            task.status = 'completed';
+            task.progress = result.text.slice(0, 160);
+            task.cancelable = false;
+            task.updatedAt = new Date().toISOString();
+            this.broadcastSse('control.task.updated', task);
+          } catch (error) {
+            if (localState.cancelled) return;
+            task.status = 'failed';
+            task.error = error instanceof Error ? error.message : String(error);
+            task.progress = '执行失败';
+            task.cancelable = false;
+            task.updatedAt = new Date().toISOString();
+            this.broadcastSse('control.task.updated', task);
+          }
+        })();
+
+        this.sendJson(res, 202, { kind: 'local', task, snapshot: this.buildControlCenterSnapshot() });
+        return;
+      }
+
+      const controlTaskCancelMatch = pathname.match(/^\/api\/v1\/control-center\/tasks\/([^/]+)\/cancel$/);
+      if (method === 'POST' && controlTaskCancelMatch?.[1]) {
+        const taskId = decodeURIComponent(controlTaskCancelMatch[1]);
+        const local = this.controlCenterTasks.get(taskId);
+        if (local) {
+          if (local.task.status === 'completed' || local.task.status === 'failed' || local.task.status === 'cancelled') {
+            this.sendJson(res, 409, { error: 'Task is already finished', task: local.task });
+            return;
+          }
+          local.cancelled = true;
+          local.task.status = 'cancelled';
+          local.task.progress = '已取消';
+          local.task.cancelable = false;
+          local.task.updatedAt = new Date().toISOString();
+          this.broadcastSse('control.task.updated', local.task);
+          this.sendJson(res, 200, { ok: true, task: local.task });
+          return;
+        }
+        const meshTask = this.meshHub.cancelTask(taskId);
+        if (meshTask) {
+          this.broadcastSse('mesh.task.event', { taskId, type: 'cancelled' });
+          this.broadcastSse('control.task.updated', { id: taskId, status: 'cancelled' });
+          this.sendJson(res, 200, { ok: true, task: meshTask });
+          return;
+        }
+        this.sendJson(res, 404, { error: 'Task not found' });
         return;
       }
 
@@ -2149,6 +2299,192 @@ export class PipiResidentServer {
       ...result,
       recalledCount: recall.episodic.length + recall.facts.length,
       reflection,
+    };
+  }
+
+  private buildControlCenterSnapshot(): ControlCenterSnapshot {
+    const fleetNodes = this.fleetManager.getNodes();
+    const meshNodes = this.meshHub.listNodes();
+    const devices = new Map<string, ControlCenterDevice>();
+    const agents = new Map<string, ControlCenterAgent>();
+
+    for (const node of fleetNodes) {
+      const deviceStatus = node.vitality === 'alive' ? 'online' : node.vitality;
+      devices.set(node.nodeId, {
+        id: node.nodeId,
+        name: node.displayName,
+        platform: node.kind,
+        arch: node.arch,
+        status: deviceStatus,
+        agentCount: 0,
+        activeTaskCount: node.activeSessionsCount,
+        capabilities: [...node.capabilities.localHarnesses, ...node.capabilities.supportedTools],
+        lastSeenAt: node.lastSeenAt,
+      });
+      if (node.nodeId === 'mac-resident') {
+        for (const harness of node.capabilities.localHarnesses) {
+          const id = `agent_${node.nodeId}_${harness}`;
+          agents.set(id, {
+            id,
+            name: harness,
+            role: `本机 ${harness} 引擎`,
+            deviceId: node.nodeId,
+            deviceName: node.displayName,
+            source: 'local',
+            harnesses: [harness],
+            status: node.activeSessionsCount > 0 ? 'working' : 'idle',
+            activeTaskCount: node.activeSessionsCount,
+          });
+        }
+      }
+    }
+
+    for (const node of meshNodes) {
+      const existing = devices.get(node.nodeId);
+      devices.set(node.nodeId, {
+        id: node.nodeId,
+        name: node.name,
+        platform: node.platform,
+        arch: node.arch,
+        status: node.status,
+        agentCount: existing?.agentCount ?? 0,
+        activeTaskCount: node.activeTaskCount,
+        capabilities: [...node.capabilities, ...node.cliAgents],
+        lastSeenAt: node.lastHeartbeatAt,
+      });
+      for (const hosted of node.hostedAgents) {
+        agents.set(hosted.id, {
+          id: hosted.id,
+          name: hosted.name,
+          role: hosted.role,
+          deviceId: node.nodeId,
+          deviceName: node.name,
+          source: 'mesh',
+          harnesses: hosted.cliKinds.filter((kind): kind is HarnessProvider => ['pi', 'claude-code', 'codex', 'opencode', 'byok'].includes(kind)),
+          status: node.status === 'offline' ? 'offline' : node.activeTaskCount > 0 ? 'working' : 'idle',
+          activeTaskCount: node.activeTaskCount,
+        });
+      }
+      for (const cli of node.cliAgents) {
+        const id = `agent_${node.nodeId}_${cli}`;
+        if (!agents.has(id)) {
+          const harness = ['pi', 'claude-code', 'codex', 'opencode', 'byok'].includes(cli) ? cli as HarnessProvider : 'byok';
+          agents.set(id, {
+            id,
+            name: cli,
+            role: `远程 ${cli} 引擎`,
+            deviceId: node.nodeId,
+            deviceName: node.name,
+            source: 'mesh',
+            harnesses: [harness],
+            status: node.status === 'offline' ? 'offline' : node.activeTaskCount > 0 ? 'working' : 'idle',
+            activeTaskCount: node.activeTaskCount,
+          });
+        }
+      }
+    }
+
+    for (const teammate of this.cloudBrigade.listTeammates()) {
+      const cloudId = 'cloud-runtime';
+      if (!devices.has(cloudId)) {
+        devices.set(cloudId, {
+          id: cloudId,
+          name: 'Cloud runtime',
+          platform: 'cloud',
+          status: 'online',
+          agentCount: 0,
+          activeTaskCount: 0,
+          capabilities: ['24/7 runtime', 'isolated browser'],
+          lastSeenAt: teammate.lastHeartbeatAt,
+        });
+      }
+      agents.set(teammate.botId, {
+        id: teammate.botId,
+        name: teammate.name,
+        role: teammate.role,
+        deviceId: cloudId,
+        deviceName: 'Cloud runtime',
+        source: 'cloud',
+        harnesses: teammate.modelId ? ['byok'] : ['pi'],
+        status: teammate.status === 'working' ? 'working' : teammate.status === 'needs_you' ? 'needs_you' : teammate.status === 'offline' ? 'offline' : 'idle',
+        activeTaskCount: teammate.status === 'working' ? 1 : 0,
+      });
+    }
+
+    for (const device of devices.values()) {
+      device.agentCount = Array.from(agents.values()).filter((agent) => agent.deviceId === device.id).length;
+    }
+
+    const tasks: ControlCenterTask[] = [];
+    for (const thread of this.boardEngine.snapshot().threads) {
+      const status: ControlCenterTask['status'] = thread.status === 'claimed' ? 'running' : thread.status === 'blocked' ? 'waiting' : thread.status === 'needs_you' ? 'needs_you' : thread.status === 'done' ? 'completed' : thread.status === 'cancelled' ? 'cancelled' : 'queued';
+      tasks.push({
+        id: `board:${thread.id}`,
+        source: 'board',
+        title: thread.title,
+        status,
+        agentId: thread.claim?.actor.id,
+        agentName: thread.claim?.actor.name,
+        progress: thread.messages.at(-1)?.body,
+        linkedId: thread.id,
+        cancelable: status === 'queued' || status === 'running' || status === 'waiting',
+        createdAt: thread.createdAt,
+        updatedAt: thread.updatedAt,
+      });
+    }
+    for (const remote of this.meshHub.listRecentTasks(50)) {
+      const status: ControlCenterTask['status'] = remote.status === 'queued' ? 'queued' : remote.status === 'running' ? 'running' : remote.status === 'completed' ? 'completed' : remote.status === 'cancelled' ? 'cancelled' : 'failed';
+      tasks.push({
+        id: remote.taskId,
+        source: 'mesh',
+        title: remote.prompt.slice(0, 72),
+        prompt: remote.prompt,
+        status,
+        deviceId: remote.targetNodeId,
+        deviceName: meshNodes.find((node) => node.nodeId === remote.targetNodeId)?.name,
+        agentId: remote.botId,
+        agentName: remote.botName,
+        progress: remote.events.at(-1)?.stepTitle || remote.outputText.slice(0, 160),
+        linkedId: remote.taskId,
+        cancelable: status === 'queued' || status === 'running',
+        createdAt: remote.createdAt,
+        updatedAt: remote.updatedAt,
+        error: remote.error,
+      });
+    }
+    for (const local of this.controlCenterTasks.values()) tasks.push(local.task);
+    for (const outcome of this.outcomeEngine.listOutcomes()) {
+      const status: ControlCenterTask['status'] = outcome.status === 'needs_you' ? 'needs_you' : outcome.status === 'failed' ? 'failed' : outcome.status === 'achieved' ? 'completed' : outcome.status === 'paused' ? 'waiting' : 'running';
+      tasks.push({
+        id: `outcome:${outcome.id}`,
+        source: 'outcome',
+        title: outcome.title,
+        status,
+        deviceId: outcome.targetNodeId,
+        deviceName: outcome.targetNodeId ? devices.get(outcome.targetNodeId)?.name : undefined,
+        provider: outcome.preferredHarness,
+        progress: outcome.goal,
+        linkedId: outcome.id,
+        cancelable: status === 'running' || status === 'waiting',
+        createdAt: outcome.createdAt,
+        updatedAt: outcome.updatedAt,
+      });
+    }
+
+    tasks.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+    const activeTasks = tasks.filter((task) => task.status === 'running').length;
+    const queuedTasks = tasks.filter((task) => task.status === 'queued').length;
+    const waitingTasks = tasks.filter((task) => task.status === 'waiting').length;
+    const needsYouTasks = tasks.filter((task) => task.status === 'needs_you').length;
+    const onlineDevices = Array.from(devices.values()).filter((device) => device.status !== 'offline').length;
+    const availableAgents = Array.from(agents.values()).filter((agent) => agent.status !== 'offline').length;
+
+    return {
+      updatedAt: new Date().toISOString(),
+      summary: { activeTasks, queuedTasks, waitingTasks, needsYouTasks, onlineDevices, availableAgents },
+      devices: Array.from(devices.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      agents: Array.from(agents.values()).sort((a, b) => a.name.localeCompare(b.name)),
+      tasks: tasks.slice(0, 100),
     };
   }
 

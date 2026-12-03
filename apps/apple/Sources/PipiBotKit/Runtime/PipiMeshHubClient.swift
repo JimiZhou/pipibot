@@ -378,6 +378,8 @@ public final class PipiMeshHubClient {
             } else if status == "failed" {
                 let err = (tObj["error"] as? String) ?? "远程节点返回错误"
                 throw PipiMeshClientError.remoteTaskFailed(err)
+            } else if status == "cancelled" {
+                throw PipiMeshClientError.remoteTaskFailed("任务已由主人取消")
             }
         }
         throw PipiMeshClientError.timedOut

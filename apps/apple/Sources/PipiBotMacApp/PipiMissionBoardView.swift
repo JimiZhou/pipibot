@@ -292,6 +292,19 @@ public struct PipiMissionBoardView: View {
         }
     }
 
+    private func controlCenterTaskStatusLabel(_ status: String) -> String {
+        switch status {
+        case "queued": return s.t("排队中", "Queued")
+        case "running": return s.t("运行中", "Running")
+        case "waiting": return s.t("等待中", "Waiting")
+        case "needs_you": return s.t("待确认", "Needs you")
+        case "completed": return s.t("已完成", "Completed")
+        case "failed": return s.t("失败", "Failed")
+        case "cancelled": return s.t("已取消", "Cancelled")
+        default: return status
+        }
+    }
+
     private func statusLabel(_ status: PipiBoardTaskStatus) -> String {
         switch status {
         case .open: return s.t("待认领", "Open")
@@ -430,6 +443,79 @@ public struct PipiMissionBoardView: View {
         .buttonStyle(.plain)
     }
 
+    @ViewBuilder
+    private var controlCenterPanel: some View {
+        if let snapshot = store.controlCenterSnapshot {
+            let active = snapshot.tasks.filter { task in
+                task.status == "queued" || task.status == "running" || task.status == "waiting" || task.status == "needs_you"
+            }.prefix(4)
+            VStack(alignment: .leading, spacing: PipiTokens.spacing10) {
+                HStack(spacing: PipiTokens.spacing12) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(s.t("全局任务", "Global tasks"))
+                            .font(PipiTokens.fontHeadline)
+                            .foregroundStyle(PipiTokens.textPrimary)
+                        Text(s.t(
+                            "\(snapshot.summary.activeTasks) 运行中 · \(snapshot.summary.queuedTasks) 排队 · \(snapshot.summary.onlineDevices) 台设备在线",
+                            "\(snapshot.summary.activeTasks) active · \(snapshot.summary.queuedTasks) queued · \(snapshot.summary.onlineDevices) devices online"
+                        ))
+                        .font(PipiTokens.fontCaption)
+                        .foregroundStyle(PipiTokens.textMuted)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 3) {
+                        Text("\(snapshot.summary.availableAgents)")
+                            .font(PipiTokens.fontTitle)
+                            .foregroundStyle(PipiTokens.textPrimary)
+                            .monospacedDigit()
+                        Text(s.t("可用 Agent", "Available agents"))
+                            .font(PipiTokens.fontMicro)
+                            .foregroundStyle(PipiTokens.textMuted)
+                    }
+                }
+                if !active.isEmpty {
+                    Divider().overlay(PipiTokens.borderSubtle)
+                    ForEach(Array(active), id: \.id) { task in
+                        HStack(spacing: PipiTokens.spacing8) {
+                            Circle()
+                                .fill(task.status == "needs_you" ? PipiTokens.stateWarning : PipiTokens.soulPrimary)
+                                .frame(width: 6, height: 6)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(task.title)
+                                    .font(PipiTokens.fontSubheadline)
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                    .lineLimit(1)
+                                Text([task.agentName, task.deviceName, task.progress].compactMap { $0 }.joined(separator: " · "))
+                                    .font(PipiTokens.fontCaption)
+                                    .foregroundStyle(PipiTokens.textMuted)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 8)
+                            Text(controlCenterTaskStatusLabel(task.status))
+                                .font(PipiTokens.fontMicro)
+                                .foregroundStyle(task.status == "needs_you" ? PipiTokens.stateWarning : PipiTokens.textSecondary)
+                            if task.cancelable {
+                                Button(s.t("停止", "Stop")) {
+                                    Task { await store.cancelControlCenterTask(id: task.id) }
+                                }
+                                .buttonStyle(.plain)
+                                .font(PipiTokens.fontMicro)
+                                .foregroundStyle(PipiTokens.textSecondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(PipiTokens.spacing12)
+            .background(PipiTokens.bgSurface)
+            .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
+                    .strokeBorder(PipiTokens.borderSubtle, lineWidth: 1)
+            )
+        }
+    }
+
     private var boardStage: some View {
         let pendingWorktrees = store.worktreeSessions.filter { $0.status == .readyForReview || $0.status == .changesRequested }
         let pendingProposals = store.blueprintEvolutionProposals.filter { $0.status == .pending }
@@ -437,6 +523,7 @@ public struct PipiMissionBoardView: View {
 
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
+                controlCenterPanel
                 channelFilterBar
 
                 HStack(alignment: .top, spacing: PipiTokens.spacing16) {

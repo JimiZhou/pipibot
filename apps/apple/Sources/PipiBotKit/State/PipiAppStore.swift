@@ -341,6 +341,8 @@ public final class PipiAppStore {
     public let computerUseCoordinator: PipiComputerUseCoordinator
     /// Multi-Machine Mesh Hub client (connects to built-in Mac Hub or remote 24h Linux VPS Hub).
     public let meshHubClient: PipiMeshHubClient
+    /// Unified Control Center snapshot shared by Mac, cloud Hub, and mobile clients.
+    public var controlCenterSnapshot: PipiControlCenterSnapshot?
     /// Open-Source Ecosystem Manager (MCP Server stdio/SSE + standard SKILL.md packs).
     public let ecosystemManager: PipiEcosystemManager
     /// Local storage root used for SQLite Wiki, Per-Bot memory, AlterEgo playgrounds, CLI overlays, WAL, and read-only builtin skills.
@@ -4317,6 +4319,7 @@ public final class PipiAppStore {
             async let fleetTask = client.fetchFleet()
             async let memoryTask = client.fetchMemory()
             async let soulTask = client.fetchSoulDocuments()
+            async let controlCenterTask = client.fetchControlCenter()
 
             let status = try await statusTask
             let outcomesEnv = try await outcomesTask
@@ -4325,6 +4328,7 @@ public final class PipiAppStore {
             let fleetEnv = try await fleetTask
             let memoryEnv = try await memoryTask
             let soulEnv = try await soulTask
+            let controlCenterEnv = try await controlCenterTask
 
             self.connectionMode = .liveDaemon
             self.daemonVersion = status.version
@@ -4350,6 +4354,7 @@ public final class PipiAppStore {
             self.synthesizedSkills = memoryEnv.skills
             self.lastDigest = memoryEnv.lastDigest ?? self.lastDigest
             self.soulPreview = soulEnv
+            self.controlCenterSnapshot = controlCenterEnv
             self.noticeBanner = strings.t("多端同步服务已连接", "Companion sync connected")
         } catch {
             self.connectionMode = .nativeResident
@@ -4357,6 +4362,15 @@ public final class PipiAppStore {
                 refreshNativeRuntimeSnapshot()
             }
             self.noticeBanner = strings.readyStatus
+        }
+    }
+
+    public func cancelControlCenterTask(id: String) async {
+        do {
+            _ = try await client.cancelControlCenterTask(id: id)
+            await refreshAllFromDaemon()
+        } catch {
+            noticeBanner = strings.t("任务已离线，稍后会自动同步状态", "The task is offline. Its state will sync when the host reconnects.")
         }
     }
 
@@ -4422,6 +4436,8 @@ public final class PipiAppStore {
         case .evolutionDigestReady(let digest):
             lastDigest = digest
             understandingScore = digest.understandingScore
+        case .controlCenterUpdated:
+            Task { await refreshAllFromDaemon() }
         }
     }
 

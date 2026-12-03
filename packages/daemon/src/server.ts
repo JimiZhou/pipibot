@@ -2338,7 +2338,6 @@ export class PipiResidentServer {
         }
       }
     }
-    }
 
     for (const node of meshNodes) {
       const existing = devices.get(node.nodeId);

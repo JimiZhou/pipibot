@@ -16,8 +16,8 @@ import { setDefaultResultOrder } from 'node:dns';
 import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { arch, cpus, freemem, homedir, hostname, platform, tmpdir, totalmem, uptime } from 'node:os';
 import { dirname, isAbsolute, join, resolve, delimiter, basename } from 'node:path';
-import { appendFileSync, createReadStream } from 'node:fs';
-import { open } from 'node:fs/promises';
+import { accessSync, constants, appendFileSync, createReadStream, unwatchFile, watchFile } from 'node:fs';
+import { copyFile, open, rename } from 'node:fs/promises';
 import { networkInterfaces } from 'node:os';
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -74,7 +74,7 @@ async function resilientJsonFetch<T = Record<string, unknown>>(
 }
 
 export const DEFAULT_RELAY_ORIGIN = 'https://pipibot.jimizhou.com';
-export const PIPIBOT_CLI_VERSION = '0.15.1';
+export const PIPIBOT_CLI_VERSION = '0.17.0';
 
 /**
  * Resilient plain-text HTTP GET helper with curl proxy fallback (used by CLI auto-upgrade).
@@ -909,6 +909,194 @@ function saveRecord(file: string, value: unknown) {
   renameSync(file + '.tmp', file);
 }
 
+function cliSessionDir(auth: SavedCliAuth): string {
+  return join(dirname(cliAuthFilePath()), 'cli-sessions', auth.user.id, auth.hostId);
+}
+
+type McpGrant = { name: string; scope: 'observe' | 'control' | 'custom'; digest: string; tools?: string[] };
+type McpChange = { action: 'create' | 'revoke'; name: string; scope?: McpGrant['scope']; digest?: string; tools?: string[] };
+
+function readMcpGrants(file: string): McpGrant[] {
+  if (!existsSync(file)) return [];
+  const grants = JSON.parse(readFileSync(file, 'utf8'));
+  if (!Array.isArray(grants) || !grants.every((grant) => typeof grant?.name === 'string' &&
+      typeof grant.digest === 'string' && (['observe', 'control'].includes(grant.scope) ||
+        (grant.scope === 'custom' && Array.isArray(grant.tools))))) throw new Error('invalid_mcp_grants');
+  return grants;
+}
+
+function changeMcpGrant(file: string, change: McpChange, catalog?: McpTool[]) {
+  const { action, name, scope, digest, tools } = change;
+  if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(name)) throw new Error('invalid_name');
+  const grants = readMcpGrants(file);
+  const existing = grants.find((grant) => grant.name === name);
+  if (action === 'revoke') {
+    if (!existing) throw new Error('mcp_grant_not_found');
+    saveRecord(file, grants.filter((grant) => grant !== existing));
+    return;
+  }
+  if (existing) throw new Error('mcp_name_taken');
+  if (action !== 'create' || typeof digest !== 'string' || !/^[a-f0-9]{64}$/.test(digest) ||
+      !scope || !['observe', 'control', 'custom'].includes(scope)) throw new Error('invalid_grant');
+  if (scope === 'custom') {
+    const available = new Set(catalog?.map((tool) => tool.name));
+    if (!Array.isArray(tools) || !tools.length || tools.some((tool) => !available.has(tool))) throw new Error('invalid_tools');
+  }
+  saveRecord(file, [...grants, { name, scope, digest, tools: scope === 'custom' ? tools : undefined }]);
+}
+
+function manageMcpGrants([action, name, option, ...extra]: string[]): void {
+  const auth = loadCliAuth();
+  if (!auth?.user || !auth.hostId) throw new Error('请先执行 pipibot login');
+  const file = join(cliSessionDir(auth), 'mcp-grants.json');
+  const url = new URL('/mcp/' + auth.hostId, auth.relayOrigin);
+  if (action === 'list' && !name) {
+    console.log(url.href);
+    for (const grant of readMcpGrants(file)) console.log(`${grant.name}\t${grant.scope}`);
+    return;
+  }
+  if (!name || (action !== 'create' && action !== 'revoke') ||
+      extra.length || (option && !(action === 'create' && option === '--control'))) {
+    throw new Error('用法: pipibot mcp create <name> [--control] | list | revoke <name>');
+  }
+  if (action === 'revoke') {
+    changeMcpGrant(file, { action, name });
+    console.log(`已撤销 ${name}`);
+    return;
+  }
+  if (url.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) {
+    throw new Error('MCP 中继必须使用 HTTPS');
+  }
+  const scope = option === '--control' ? 'control' : 'observe';
+  const token = 'pipi_mcp_' + randomBytes(32).toString('base64url');
+  changeMcpGrant(file, { action, name, scope, digest: sha256Hex(token) });
+  console.log(`${name} (${scope}) · ${scope === 'control' ? '可接管会话并以当前用户执行任意命令' : '可读取会话及输出'} · Token 仅显示一次`);
+  console.log(`URL: ${url.href}\nAuthorization: Bearer ${token}`);
+}
+
+type McpTool = {
+  name: string; description: string; path: string; observe?: boolean;
+  fields: string[]; required: string[];
+  binary?: string; agent?: string; fleetTool?: FleetTool; browserAction?: string;
+  recipe?: (input: Record<string, string>) => string[];
+};
+
+type McpParams = { protocolVersion?: string; name?: string; arguments?: unknown; cursor?: string };
+const mcpServerInfo = { name: 'pipibot-node', version: PIPIBOT_CLI_VERSION };
+const mcpSessionId = /^agt_[a-zA-Z0-9_-]+$/;
+
+const nodeMcpTools: McpTool[] = [
+  { name: 'node_info', description: 'Get node, workspace and installed agent IDs and modes.', path: '', observe: true, fields: [], required: [] },
+  { name: 'list_sessions', description: 'List up to 50 recent agent and terminal sessions with owners and status.', path: '', observe: true, fields: [], required: [] },
+  { name: 'get_session', description: 'Poll status and recent output by sessionId.', path: '', observe: true, fields: ['sessionId'], required: ['sessionId'] },
+  { name: 'dispatch_agent', description: 'Start an installed agent by ID (default cli, prompt required unless tui). Poll get_session. For a terminal use agent shell without prompt.', path: '/api/agents/run', fields: ['agent', 'prompt', 'mode', 'cwd'], required: ['agent'] },
+  { name: 'takeover_session', description: 'Transfer input ownership of a running interactive TUI to this client.', path: '/api/agents/:id/takeover', fields: ['sessionId'], required: ['sessionId'] },
+  { name: 'send_input', description: 'Send a line and Enter to an owned interactive session. Use takeover_session first for another owner.', path: '/api/agents/:id/input', fields: ['sessionId', 'text'], required: ['sessionId', 'text'] },
+  { name: 'send_keys', description: 'Send raw keystrokes without Enter to an owned TUI, e.g. Escape or arrow keys.', path: '/api/agents/:id/input', fields: ['sessionId', 'raw'], required: ['sessionId', 'raw'] },
+  { name: 'stop_session', description: 'Request termination of a running session.', path: '/api/agents/:id/stop', fields: ['sessionId'], required: ['sessionId'] },
+  { name: 'run_shell', description: 'Run a command as the node user (15s timeout). Returns stdout, stderr and exitCode.', path: '/api/shell/exec', fields: ['command', 'cwd'], required: ['command'] },
+  { name: 'list_directory', description: 'List up to 120 directory entries. Relative paths use the node workspace.', path: '/api/files/list', fields: ['path'], required: [] },
+  { name: 'read_file', description: 'Read the beginning of a UTF-8 file on this node.', path: '/api/files/read', fields: ['path'], required: ['path'] },
+  { name: 'file_info', description: 'Get file size, type and modification time.', path: '', fields: ['path'], required: ['path'] },
+  { name: 'file_checksum', description: 'Compute the SHA-256 digest of a file.', path: '', fields: ['path'], required: ['path'] },
+  { name: 'read_files', description: 'Read up to 10 UTF-8 files, first 8 KiB per file.', path: '', fields: ['paths'], required: ['paths'] },
+  { name: 'read_lines', description: 'Read up to 200 lines of a UTF-8 file from a 1-based line number.', path: '', fields: ['path', 'start'], required: ['path', 'start'] },
+  { name: 'copy_file', description: 'Copy a file without overwriting an existing destination.', path: '', fields: ['path', 'destination'], required: ['path', 'destination'] },
+  { name: 'move_file', description: 'Rename or move a file to a new path.', path: '', fields: ['path', 'destination'], required: ['path', 'destination'] },
+  { name: 'create_directory', description: 'Create a directory and missing parents.', path: '', fields: ['path'], required: ['path'] },
+  { name: 'write_file', description: 'Create or overwrite a UTF-8 file.', path: '', fields: ['path', 'content'], required: ['path', 'content'] },
+  { name: 'replace_text', description: 'Replace exactly one matching text fragment in a UTF-8 file.', path: '', fields: ['path', 'before', 'after'], required: ['path', 'before', 'after'] },
+  { name: 'system_info', description: 'Inspect CPU, memory, uptime, workspace Git state and active agents.', path: '', fields: [], required: [] },
+  { name: 'search_tools', description: 'Find available tools by substring, including local commands. Use the returned name with tools/call.', path: '', fields: ['query'], required: ['query'] },
+];
+
+const browserMcpActions: Record<string, [string, ...string[]]> = {
+  launch: ['Launch or attach to Chromium and optionally open a URL.', 'url'],
+  tabs: ['List browser tab IDs and titles.'],
+  'switch-tab': ['Switch to a tab by targetId.', 'targetId'],
+  navigate: ['Open a web page.', 'url'],
+  snapshot: ['Read visible text and interactive element references.'],
+  screenshot: ['Capture a JPEG of the browser viewport.'],
+  'click-ref': ['Click an element from browser_snapshot.', 'ref'],
+  click: ['Click viewport coordinates.', 'x', 'y'],
+  wheel: ['Scroll vertically in pixels.', 'deltaY'],
+  type: ['Insert text into the focused field.', 'text'],
+  key: ['Press a key, e.g. Enter or Tab.', 'key'],
+  back: ['Go back in history.'], forward: ['Go forward in history.'],
+  reload: ['Reload the current page.'], stop: ['Stop the managed browser or detach.'],
+};
+
+function discoverMcpCommands() {
+  const commands = new Map<string, McpTool>();
+  for (const directory of new Set((process.env.PATH ?? '').split(delimiter).filter(isAbsolute))) {
+    let names: string[];
+    try { names = readdirSync(directory); } catch { continue; }
+    for (const name of names) {
+      if (platform() === 'win32' && !/\.exe$/i.test(name)) continue;
+      const binary = join(directory, name);
+      const command = platform() === 'win32' ? name.slice(0, -4).toLowerCase() : name;
+      const id = /^[A-Za-z0-9_-]{1,60}$/.test(command) ? 'cmd_' + command :
+        'bin_' + name.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 47) + '_' + sha256Hex(name).slice(0, 12);
+      if (commands.has(id)) continue;
+      try {
+        accessSync(binary, constants.X_OK);
+        if (!statSync(binary).isFile()) continue;
+      } catch { continue; }
+      commands.set(id, { name: id, binary, description: 'Run ' + name + ' with separate argv strings (no shell, 15s timeout).',
+        path: '', fields: ['args', 'cwd'], required: [] });
+    }
+  }
+  const recipes: McpTool[] = [];
+  const add = (program: string, name: string, description: string, recipe: NonNullable<McpTool['recipe']>, ...required: string[]) => {
+    const binary = commands.get('cmd_' + program)?.binary;
+    if (binary) recipes.push({ name, description, binary, recipe, path: '', fields: [...required, 'cwd'], required });
+  };
+  add('git', 'git_root', 'Locate the repository root.', () => ['rev-parse', '--show-toplevel']);
+  add('git', 'git_status', 'Check the branch and modified files.', () => ['status', '--short', '--branch']);
+  add('git', 'git_diff', 'Inspect unstaged changes.', () => ['diff', '--no-ext-diff']);
+  add('git', 'git_staged_diff', 'Inspect changes staged for commit.', () => ['diff', '--cached', '--no-ext-diff']);
+  add('git', 'git_history', 'Read the latest 30 commit summaries.', () => ['log', '-30', '--oneline', '--decorate']);
+  add('git', 'git_branches', 'List local and remote branches.', () => ['branch', '--all']);
+  add('git', 'git_worktrees', 'List worktree paths, commits and branches.', () => ['worktree', 'list', '--porcelain']);
+  add('git', 'git_files', 'List tracked files.', () => ['ls-files']);
+  add('git', 'git_blame', 'Show line authorship for one file.', (input) => ['blame', '--', input.path!], 'path');
+  add('git', 'git_search', 'Find literal text in tracked files.', (input) => ['grep', '-n', '-F', '-e', input.query!], 'query');
+  add('rg', 'find_files', 'Find files by glob, respecting ignore files.', (input) => ['--files', '--glob', input.glob!], 'glob');
+  add('rg', 'search_text', 'Find literal text recursively with file and line numbers.', (input) => ['-n', '-F', '--', input.query!, '.'], 'query');
+  return recipes.concat([...commands.values()].sort((left, right) => left.name.localeCompare(right.name)));
+}
+
+const mcpNumericFields = new Set(['x', 'y', 'deltaY', 'start']);
+const mcpArrayFields = new Set(['args', 'paths']);
+
+function mcpToolSchema(tool: McpTool) {
+  const properties = Object.fromEntries(tool.fields.map((key) => [key, mcpArrayFields.has(key) ? {
+    type: 'array', items: { type: 'string' }, ...(key === 'paths' ? { minItems: 1, maxItems: 10 } : {}),
+  } : key === 'start' ? { type: 'integer', minimum: 1 } : {
+    type: mcpNumericFields.has(key) ? 'number' : 'string', ...(key === 'mode' ? { enum: ['cli', 'tui', 'acp'] } : {}),
+    ...(key === 'sessionId' ? { pattern: mcpSessionId.source } : {}),
+  }]));
+  return { name: tool.name, description: tool.description,
+    inputSchema: { type: 'object', properties, required: tool.required, additionalProperties: false } };
+}
+
+function validMcpInput(tool: McpTool, args: unknown): args is Record<string, unknown> {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
+  if (tool.required.some((field) => !Object.hasOwn(args, field))) return false;
+  return Object.entries(args).every(([key, value]) => {
+    if (!tool.fields.includes(key)) return false;
+    if (mcpArrayFields.has(key)) return Array.isArray(value) && value.every((item) => typeof item === 'string') &&
+      (key !== 'paths' || (value.length > 0 && value.length <= 10));
+    if (key === 'start') return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+    if (mcpNumericFields.has(key)) return typeof value === 'number';
+    return typeof value === 'string' && (key !== 'path' || value.trim().length > 0);
+  });
+}
+
+function mcpOutput(value: unknown, isError = false) {
+  return { result: { isError, content: [{ type: 'text', text: JSON.stringify(value) }] } };
+}
+
 async function digestFile(path: string) {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(path)) hash.update(chunk);
@@ -1570,7 +1758,7 @@ export class PipiCliAgentRelayHost {
     return PipiCliAgentRelayHost.stripAnsi(session.outputLines.slice(session.outputLines[0]?.includes('] 启动 ') ? 1 : 0).join('\n')).slice(-8000).trim();
   }
 
-  private async planHandoff(session: ManagedAgentSession, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  private async planHandoff(session: ManagedAgentSession, body: Record<string, unknown>): Promise<{ status: number; body: Record<string, unknown> }> {
     const { targetHostId, agent, mode, cwd, note, syncGit = false } = body;
     if (!this.sessionDir || session.mode === 'tui' || !session.goal) {
       return { status: 400, body: { error: 'handoff_requires_managed_headless_session' } };
@@ -2220,23 +2408,23 @@ export class PipiCliAgentRelayHost {
     return session;
   }
 
-  private async runShellExec(
-    command: string,
+  private async runProcess(
+    command: string | { binary: string; args: string[] },
     cwdOverride?: string,
     timeoutMsRaw?: number,
   ): Promise<{ ok: boolean; exitCode: number; stdout: string; stderr: string; cwd: string; durationMs: number }> {
     const cwd = this.resolveTargetPath(cwdOverride);
     const timeoutMs = Math.max(1000, Math.min(30_000, Number(timeoutMsRaw) || 15_000));
     const startedAt = Date.now();
-    const shell = platform() === 'win32' ? 'cmd.exe' : '/bin/sh';
-    const shellArgs = platform() === 'win32' ? ['/c', command] : ['-lc', command];
+    const { binary, args } = typeof command !== 'string' ? command : platform() === 'win32'
+      ? { binary: 'cmd.exe', args: ['/c', command] } : { binary: '/bin/sh', args: ['-lc', command] };
     const maxBytes = 32 * 1024;
 
     return await new Promise((resolvePromise) => {
       let stdout = '';
       let stderr = '';
       let settled = false;
-      const proc = spawn(shell, shellArgs, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+      const proc = spawn(binary, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
 
       const finish = (exitCode: number) => {
         if (settled) return;
@@ -3084,10 +3272,15 @@ export class PipiCliAgentRelayHost {
       };
     }
 
+    return this.handleNodeAction(clientId, subKey, method, path, body);
+  }
+
+  private async handleNodeAction(clientId: string, subKey: string, method: string, path: string, body: Record<string, unknown>):
+    Promise<{ status: number; body: Record<string, unknown> }> {
     if (path === '/api/shell/exec' && method === 'POST') {
       const command = String(body.command ?? '').trim();
       if (!command) return { status: 400, body: { error: 'empty_command' } };
-      const result = await this.runShellExec(
+      const result = await this.runProcess(
         command,
         typeof body.cwd === 'string' ? body.cwd : undefined,
         typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined,
@@ -3241,7 +3434,7 @@ export class PipiCliAgentRelayHost {
       if (!sess) return { status: 404, body: { error: 'session_not_found' } };
       const previousOwner = sess.ownerClientId;
       sess.ownerClientId = clientId;
-      sess.subscribers.add(subKey);
+      if (subKey) sess.subscribers.add(subKey);
       return { status: 200, body: { ok: true, sessionId: sess.id, previousOwner, ownerClientId: clientId } };
     }
 
@@ -3253,7 +3446,7 @@ export class PipiCliAgentRelayHost {
         return { status: 409, body: { error: 'owned_by_another_client', ownerClientId: sess.ownerClientId } };
       }
       sess.ownerClientId = clientId;
-      sess.subscribers.add(subKey);
+      if (subKey) sess.subscribers.add(subKey);
       if (sess.proc?.stdin?.writable) {
         if (typeof body.raw === 'string') {
           sess.proc.stdin.write(body.raw);
@@ -3289,6 +3482,177 @@ export class PipiCliAgentRelayHost {
     };
   }
 
+  private mcpCatalog?: McpTool[];
+
+  private discoverMcpTools(): McpTool[] {
+    const tools = [...nodeMcpTools];
+    for (const agent of this.installedAgents()) {
+      tools.push({ name: 'agent_' + agent.id, description: 'Start ' + agent.name + ' (' + agent.supportedModes.join(', ') + '). Poll get_session.',
+        path: '/api/agents/run', agent: agent.id, fields: ['prompt', 'mode', 'cwd'], required: agent.supportedModes.includes('tui') ? [] : ['prompt'] });
+    }
+    for (const [id, fleetTool] of Object.entries(this.fleet.tools ?? {})) {
+      if (fleetTool.confirm) continue;
+      const fields = ['prompt', 'goal', 'input', 'output', 'session'].filter((field) => fleetTool.args?.includes('{' + field + '}'));
+      tools.push({ name: 'fleet_' + id, fleetTool, description: fleetTool.label || id, path: '', fields, required: fields });
+    }
+    if (this.browser.running || PipiCliAgentRelayHost.detectChromeBinary()) {
+      for (const [browserAction, [description, ...fields]] of Object.entries(browserMcpActions)) {
+        tools.push({ name: 'browser_' + browserAction.replace('-', '_'), description, browserAction,
+          path: '', fields, required: browserAction === 'launch' ? [] : fields });
+      }
+    }
+    this.mcpCatalog = tools.concat(discoverMcpCommands());
+    return this.mcpCatalog;
+  }
+
+  private async mcpBrowser(action: string, body: Record<string, unknown>) {
+    let result: Record<string, unknown>;
+    if (action === 'launch') result = await this.launchOrAttachBrowser({ url: body.url as string | undefined });
+    else if (action === 'tabs') {
+      const tabs = this.browser.running ? await this.fetchCdpTabs(this.browser.cdpPort) : [];
+      result = { running: this.browser.running, tabs: tabs.map(({ id, title, url }) => ({ id, title, url })) };
+    } else if (action === 'snapshot' || action === 'screenshot') {
+      result = await this.captureBrowserSnapshot(action === 'screenshot');
+      if (action === 'screenshot' && result.ok) {
+        if (!result.screenshotBase64) return mcpOutput({ error: 'screenshot_unavailable' }, true);
+        return { result: { content: [{ type: 'image', mimeType: 'image/jpeg', data: result.screenshotBase64 }] } };
+      }
+    } else if (action === 'stop') {
+      this.stopBrowser();
+      result = { ok: true };
+    } else result = await this.handleBrowserAction({ ...body, type: action });
+    return mcpOutput(result, result.ok === false);
+  }
+
+  private async mcpFile(name: string, args: Record<string, unknown>) {
+    if (name === 'read_files') {
+      const files = await Promise.all((args.paths as string[]).map(async (entry) => {
+        const path = this.resolveTargetPath(entry);
+        const file = await open(path, 'r');
+        try {
+          const { buffer, bytesRead } = await file.read(Buffer.alloc(8192));
+          return { path, content: buffer.toString('utf8', 0, bytesRead) };
+        } finally { await file.close(); }
+      }));
+      return mcpOutput({ files });
+    }
+    const path = this.resolveTargetPath(args.path as string);
+    if (name === 'file_info') {
+      const stat = statSync(path);
+      return mcpOutput({ path, size: stat.size, isDirectory: stat.isDirectory(), modifiedAt: stat.mtime });
+    }
+    if (name === 'file_checksum') return mcpOutput({ path, sha256: await digestFile(path) });
+    if (name === 'read_lines') {
+      const lines: string[] = [];
+      const file = await open(path, 'r');
+      const start = args.start as number;
+      try {
+        let number = 0;
+        for await (const line of file.readLines()) {
+          if (++number >= start) lines.push(line);
+          if (lines.length === 200) break;
+        }
+      } finally { await file.close(); }
+      return mcpOutput({ path, start, content: lines.join('\n').slice(0, 24000) });
+    }
+    if (name === 'create_directory') mkdirSync(path, { recursive: true });
+    if (name === 'copy_file') await copyFile(path, this.resolveTargetPath(args.destination as string), constants.COPYFILE_EXCL);
+    if (name === 'move_file') {
+      const destination = this.resolveTargetPath(args.destination as string);
+      if (existsSync(destination)) return mcpOutput({ error: 'destination_exists' }, true);
+      await rename(path, destination);
+    }
+    if (name === 'write_file') writeFileSync(path, args.content as string);
+    if (name === 'replace_text') {
+      const content = readFileSync(path, 'utf8');
+      const before = args.before as string;
+      if (!before || !content.includes(before) || content.indexOf(before) !== content.lastIndexOf(before)) {
+        return mcpOutput({ error: 'expected_one_match' }, true);
+      }
+      writeFileSync(path, content.replace(before, () => args.after as string));
+    }
+    return mcpOutput({ path, ok: true });
+  }
+
+  private async handleMcp(grant: McpGrant, method: string, params?: McpParams) {
+    if (method === 'server/discover') {
+      return { result: { supportedVersions: ['2026-07-28'], capabilities: { tools: {} } } };
+    }
+    if (method === 'initialize') {
+      const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
+      const protocolVersion = versions.find((version) => version === params?.protocolVersion) ?? versions[0];
+      return { result: { protocolVersion, capabilities: { tools: {} }, serverInfo: mcpServerInfo } };
+    }
+    if (method === 'ping') return { result: {} };
+    const catalog = grant.scope === 'observe' ? nodeMcpTools :
+      !this.mcpCatalog || (method === 'tools/list' && !params?.cursor) ? this.discoverMcpTools() : this.mcpCatalog;
+    const selected = new Set(grant.tools);
+    const tools = grant.scope === 'control' ? catalog : catalog.filter((tool) =>
+      grant.scope === 'observe' ? tool.observe : selected.has(tool.name));
+    if (method === 'tools/list') {
+      const offset = Number(params?.cursor ?? 0);
+      if (!Number.isSafeInteger(offset) || offset < 0) return { error: { code: -32602, message: 'Invalid cursor' } };
+      const end = offset + 100;
+      return { result: { tools: tools.slice(offset, end).map(mcpToolSchema), nextCursor: end < tools.length ? String(end) : undefined } };
+    }
+    if (method !== 'tools/call') return { error: { code: -32601, message: 'Method not found' } };
+    const tool = tools.find((entry) => entry.name === params?.name);
+    if (!tool) return { error: { code: -32602, message: 'Unknown or unauthorized tool' } };
+    const args = params?.arguments === undefined ? {} : params.arguments;
+    if (!validMcpInput(tool, args)) {
+      return { error: { code: -32602, message: 'Invalid tool arguments' } };
+    }
+    if (tool.binary) {
+      const input = args as { args?: string[]; cwd?: string };
+      console.log('[pipibot-mcp]', grant.name, tool.name);
+      const argv = tool.recipe ? tool.recipe(args as Record<string, string>) : input.args ?? [];
+      const result = await this.runProcess({ binary: tool.binary, args: argv }, input.cwd);
+      return mcpOutput(result, !result.ok);
+    }
+    const body = args as Record<string, string>;
+    if (tool.agent) body.agent = tool.agent;
+    const { sessionId, agent, mode } = body;
+    if (tool.name === 'node_info') {
+      return mcpOutput({ hostId: this.auth.hostId, deviceName: this.deviceName, platform: platform(), workspacePath: this.workspacePath,
+        installedAgents: this.installedAgents().map(({ id, name, defaultModel, supportedModes }) => ({ id, name, defaultModel, supportedModes })) });
+    }
+    if (tool.name === 'list_sessions') return mcpOutput({ sessions: this.sessionInventory() });
+    if (tool.name === 'search_tools') {
+      const query = body.query!.toLowerCase();
+      const matches = tools.filter((entry) => (entry.name + ' ' + entry.description).toLowerCase().includes(query));
+      return mcpOutput({ total: matches.length, tools: matches.slice(0, 50).map(mcpToolSchema) });
+    }
+    if (tool.name === 'dispatch_agent' || tool.agent) {
+      const harness = this.detectedAgents.find((entry) => entry.id === agent);
+      if (agent === 'shell' ? (mode !== undefined && mode !== 'tui') : !harness?.supportedModes.some((entry) => entry === (mode ?? 'cli'))) {
+        return mcpOutput({ error: 'agent_or_mode_unavailable' }, true);
+      }
+    }
+    if (tool.fields.includes('sessionId')) {
+      if (!sessionId || !mcpSessionId.test(sessionId)) return { error: { code: -32602, message: 'Invalid sessionId' } };
+      const session = this.sessions.get(sessionId);
+      if (!session) return mcpOutput({ error: 'session_not_found' }, true);
+      if (tool.name === 'get_session') {
+        const snapshot = PipiCliAgentRelayHost.serializeSession(session, false);
+        return mcpOutput({ session: { ...snapshot, outputLines: session.outputLines.slice(-80).join('\n').slice(-24000).split('\n') } });
+      }
+      if (session.status !== 'running') return mcpOutput({ error: 'session_not_running' }, true);
+      if (tool.name !== 'stop_session' && session.mode !== 'tui') return mcpOutput({ error: 'session_not_interactive' }, true);
+    }
+    console.log('[pipibot-mcp]', grant.name, tool.name, sessionId ?? '');
+    if (tool.browserAction) return this.mcpBrowser(tool.browserAction, body);
+    if (tool.name === 'system_info') return mcpOutput(await this.collectSystemInfo());
+    if (tool.fleetTool) {
+      const template = tool.fleetTool;
+      const argv = (template.args ?? []).map((arg) => /^\{(prompt|goal|input|output|session)\}$/.test(arg) ? body[arg.slice(1, -1)]! : arg);
+      const result = await this.runProcess({ binary: template.command, args: argv }, template.cwd);
+      return mcpOutput(result, !result.ok);
+    }
+    if (!tool.path) return this.mcpFile(tool.name, args);
+    const response = await this.handleNodeAction('mcp:' + grant.name, '', 'POST', tool.path.replace(':id', sessionId ?? ''), body);
+    return mcpOutput(response.body, response.status >= 400 || response.body.ok === false);
+  }
+
   async start(): Promise<void> {
     await this.listenDirect();
     if (this.fleet.home) this.workTimer = setInterval(() => { void this.scheduleWork(); }, 2000);
@@ -3305,6 +3669,20 @@ export class PipiCliAgentRelayHost {
       if (this.stopped) return;
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
+      const grantFile = this.sessionDir && join(this.sessionDir, 'mcp-grants.json');
+      const currentGrants = () => {
+        try {
+          return grantFile ? readMcpGrants(grantFile) : [];
+        } catch {
+          console.error('[pipibot-mcp] 无法读取授权文件，已禁用 MCP');
+          return [];
+        }
+      };
+      const publishGrants = () => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'mcp_grants', digests: currentGrants().map((grant) => grant.digest) }));
+        }
+      };
       const heartbeat = setInterval(() => {
         if (ws.readyState === WebSocket.OPEN) {
           ws.send(JSON.stringify({ type: 'ping' }));
@@ -3325,6 +3703,7 @@ export class PipiCliAgentRelayHost {
             capabilities: this.detectedAgents.map((a) => a.name),
             workspacePath: this.workspacePath,
             managedNodeVersion: PIPIBOT_CLI_VERSION,
+            mcpAdmin: Boolean(grantFile),
             direct: this.directURLs,
             runtime: { role: this.fleet.home ? 'home' : 'worker', arch: arch(), cores: cpus().length,
               memoryMB: Math.round(totalmem() / 1048576), tags: this.fleet.tags ?? [], tools: Object.keys(this.fleet.tools ?? {}) },
@@ -3340,10 +3719,51 @@ export class PipiCliAgentRelayHost {
         try {
           const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
           if (msg.type === 'registered') {
+            if (grantFile) {
+              watchFile(grantFile, { interval: 1000, persistent: false }, publishGrants);
+              publishGrants();
+            }
             for (const session of this.sessions.values()) {
               this.reportHandoff(session);
               void this.submitHandoff(session);
             }
+            return;
+          }
+          if (msg.type === 'mcp_admin' && grantFile && typeof msg.requestId === 'string') {
+            const packet = { type: 'mcp_response', requestId: msg.requestId };
+            try {
+              const change = msg.change as McpChange | { action: 'list' };
+              const catalog = change.action === 'list' || (change.action === 'create' && change.scope === 'custom')
+                ? this.discoverMcpTools() : undefined;
+              if (change.action !== 'list') {
+                changeMcpGrant(grantFile, change, catalog);
+                publishGrants();
+              }
+              const grants = readMcpGrants(grantFile).map(({ name, scope, tools }) => ({ name, scope, tools }));
+              const tools = change.action === 'list' ? catalog!.map((tool) => ({
+                name: tool.name, observe: tool.observe, command: tool.binary && !tool.recipe ? basename(tool.binary) : undefined,
+                description: tool.binary && !tool.recipe ? undefined : tool.description,
+              })) : undefined;
+              const payload = JSON.stringify({ ...packet, reply: { grants, tools } });
+              ws.send(Buffer.byteLength(payload) <= 500 * 1024 ? payload :
+                JSON.stringify({ ...packet, reply: { error: 'response_too_large' } }));
+            } catch (error) {
+              ws.send(JSON.stringify({ ...packet, reply: { error: error instanceof Error ? error.message : 'grant_update_failed' } }));
+            }
+            return;
+          }
+          if (msg.type === 'mcp_request' && typeof msg.requestId === 'string' && typeof msg.token === 'string' && typeof msg.method === 'string') {
+            const digest = sha256Hex(msg.token);
+            const grant = currentGrants().find((entry) => entry.digest === digest);
+            const reply = grant ? await this.handleMcp(grant, msg.method, msg.params as McpParams)
+              .catch(() => mcpOutput({ error: 'node_action_failed' }, true)) : undefined;
+            if (msg.modern && reply && 'result' in reply && reply.result) {
+              Object.assign(reply.result, { _meta: { 'io.modelcontextprotocol/serverInfo': mcpServerInfo } });
+            }
+            const packet = { type: 'mcp_response', requestId: msg.requestId, unauthorized: !grant, reply };
+            const payload = JSON.stringify(packet);
+            if (ws.readyState === WebSocket.OPEN) ws.send(Buffer.byteLength(payload) <= 500 * 1024 ? payload :
+              JSON.stringify({ ...packet, reply: mcpOutput({ error: 'response_too_large' }, true) }));
             return;
           }
           if (msg.type === 'managed_handoff' && this.sessionDir && typeof msg.id === 'string' && typeof msg.taskId === 'string') {
@@ -3401,6 +3821,7 @@ export class PipiCliAgentRelayHost {
 
       ws.addEventListener('close', () => {
         clearInterval(heartbeat);
+        if (grantFile) unwatchFile(grantFile, publishGrants);
         if (!this.stopped) {
           console.log('[pipibot-up] 连接断开，3 秒后自动重连...');
           setTimeout(connect, 3000);
@@ -3637,6 +4058,7 @@ async function runStandaloneCli(argv: string[]): Promise<void> {
   const hasFlag = (name: string): boolean => rest.includes(name);
   const relayOrigin = flag('--relay') ?? process.env.PIPIBOT_RELAY_ORIGIN ?? DEFAULT_RELAY_ORIGIN;
 
+  if (cmd === 'mcp') return manageMcpGrants(rest);
   if (cmd === 'version' || cmd === '--version' || cmd === '-v') {
     let shortSha = '';
     try {
@@ -3828,7 +4250,7 @@ async function runStandaloneCli(argv: string[]): Promise<void> {
       home: hasFlag('--home'),
       deviceName: flag('--name'),
       workspacePath: flag('--workspace') ?? process.cwd(),
-      sessionDir: join(dirname(cliAuthFilePath()), 'cli-sessions', auth.user.id, auth.hostId),
+      sessionDir: cliSessionDir(auth),
     });
     const shutdown = () => {
       console.log('\n[pipibot-up] 正在优雅关闭...');
@@ -3853,6 +4275,9 @@ async function runStandaloneCli(argv: string[]): Promise<void> {
   pipibot upgrade [--check|--force] 检查并热升级到最新 CLI（后台守护每 6 小时自动检测升级）
   pipibot version                   查看当前 CLI 版本与 SHA-256 校验值
   pipibot devices                   查看账号下所有已纳管设备与在线状态
+  pipibot mcp create <name> [--control]  签发本机只读 Token；--control 允许接管和任意命令执行
+  pipibot mcp list                  查看本机 MCP URL 和已授权客户端
+  pipibot mcp revoke <name>         撤销本机 MCP 客户端授权
   pipibot agents                    扫描本机已安装的 Agent Harness（Claude Code / Codex / OpenCode / Pi / Ollama）
   pipibot logout                    退出当前登录账号
 `);

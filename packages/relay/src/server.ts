@@ -7,7 +7,6 @@
  * + Universal Mobile 5-Tab PWA Static Host (`https://pipibot.jimizhou.com`).
  *
  * Security & Multi-Tenant Protections:
- * - Zero plaintext access: forwards opaque AES-256-GCM envelopes only (`hostId` + `clientId` + `ct`).
  * - Honors `CF-Connecting-IP` / `X-Forwarded-For` behind Cloudflare Tunnel (`127.0.0.1:9191`).
  * - Per-IP concurrent connection cap, per-host client cap, sliding-window message rate limit,
  *   frame size cap (512KB), heartbeat idle reaper, and optional invite keys (`PIPIBOT_RELAY_INVITE_KEYS`).
@@ -97,6 +96,8 @@ interface HostRoom {
   lastActiveAt: number;
 }
 
+const mcpVersions = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'];
+
 interface ConnMeta {
   ws: MinimalWebSocket;
   ip: string;
@@ -104,7 +105,9 @@ interface ConnMeta {
   hostId?: string;
   clientId?: string;
   direct?: string[];
-  managedNode?: { userId: string; version: string; appliedRevision?: number; autoUpgradeEnabled?: boolean };
+  managedNode?: { userId: string; version: string; mcpAdmin: boolean; appliedRevision?: number; autoUpgradeEnabled?: boolean };
+  mcpDigests?: Set<string>;
+  mcpPending?: Map<string, (status: number, body: unknown) => void>;
   windowStartMs: number;
   windowMsgCount: number;
   lastSeenAt: number;
@@ -366,6 +369,96 @@ export class PipiE2EERelayServer {
     return `${proto}://${host}`;
   }
 
+  private async handleNodeMcp(req: IncomingMessage, res: ServerResponse, hostId: string): Promise<void> {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.headers.origin && req.headers.origin !== this.resolveRequestOrigin(req)) {
+      return this.sendJson(res, 403, { error: 'invalid_origin' });
+    }
+    if (req.method !== 'POST') return this.sendJson(res, 405, { error: 'post_required' }, { Allow: 'POST' });
+    const token = /^Bearer (pipi_mcp_[A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization ?? '')?.[1];
+    const socket = this.rooms.get(hostId)?.hostSocket;
+    const meta = socket && this.conns.get(socket.id);
+    const unauthorized = () => this.sendJson(res, 401, { error: 'invalid_token' }, { 'WWW-Authenticate': 'Bearer' });
+    if (!token) return unauthorized();
+    if (!meta?.managedNode || meta.role !== 'host' || meta.hostId !== hostId || meta.ws.readyState !== 'open') {
+      return this.sendJson(res, 503, { error: 'node_unavailable' });
+    }
+    if (!meta.mcpDigests?.has(createHash('sha256').update(token).digest('hex'))) return unauthorized();
+    let rpc: { jsonrpc?: string; id?: string | number; method?: string; params?: { name?: string; _meta?: Record<string, unknown> } };
+    try {
+      rpc = JSON.parse(await this.readBodyText(req));
+    } catch (error) {
+      if (error instanceof Error && error.message === 'body_too_large') return this.sendJson(res, 413, { error: error.message });
+      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+    }
+    const { id, method, params } = rpc ?? {};
+    if (rpc?.jsonrpc !== '2.0' || typeof method !== 'string' ||
+        (typeof id !== 'string' && typeof id !== 'number' && !(id === undefined && method.startsWith('notifications/')))) {
+      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+    }
+    const version = req.headers['mcp-protocol-version'];
+    const declared = params?._meta?.['io.modelcontextprotocol/protocolVersion'];
+    if (version !== undefined && (typeof version !== 'string' || !mcpVersions.includes(version))) {
+      return this.sendJson(res, 400, { jsonrpc: '2.0', id, error: { code: -32022, message: 'Unsupported protocol version',
+        data: { requested: version, supported: mcpVersions } } });
+    }
+    const modern = version === mcpVersions[0];
+    if ((modern || declared !== undefined) && (!modern || declared !== version || req.headers['mcp-method'] !== method ||
+        (method === 'tools/call' && (!params?.name || req.headers['mcp-name'] !== params.name)))) {
+      return this.sendJson(res, 400, { jsonrpc: '2.0', id, error: { code: -32020, message: 'MCP header mismatch' } });
+    }
+    if (id === undefined) {
+      res.writeHead(202).end();
+      return;
+    }
+    this.forwardMcp(meta, res, { type: 'mcp_request', token, method, params, modern }, (status, body) => {
+      if (status === 401) return unauthorized();
+      if (status !== 200) return this.sendJson(res, status, body);
+      const { result, error } = body as { result?: object; error?: object };
+      if (error) return this.sendJson(res, modern ? 400 : 200, { jsonrpc: '2.0', id, error });
+      this.sendJson(res, 200, { jsonrpc: '2.0', id, result: modern ? { resultType: 'complete', ...result } : result });
+    });
+  }
+
+  private async handleMcpAdmin(req: IncomingMessage, res: ServerResponse, hostId: string) {
+    res.setHeader('Cache-Control', 'no-store');
+    if (req.headers.origin && req.headers.origin !== this.resolveRequestOrigin(req)) {
+      return this.sendJson(res, 403, { error: 'invalid_origin' });
+    }
+    const user = this.auth.authenticateToken(this.extractSessionToken(req));
+    if (!user) return this.sendJson(res, 401, { error: 'unauthenticated' });
+    if (!this.deviceDirectory(user.id).some((device) => device.hostId === hostId)) {
+      return this.sendJson(res, 404, { error: 'unknown_device' });
+    }
+    const socket = this.rooms.get(hostId)?.hostSocket;
+    const meta = socket && this.conns.get(socket.id);
+    if (meta?.role !== 'host' || meta.hostId !== hostId || meta.managedNode?.userId !== user.id ||
+        !meta.managedNode.mcpAdmin || socket?.readyState !== 'open') {
+      return this.sendJson(res, 503, { error: 'mcp_admin_unavailable' });
+    }
+    const change = req.method === 'GET' ? { action: 'list' } : await this.readJsonBody(req);
+    if (!change?.action) return this.sendJson(res, 400, { error: 'invalid_change' });
+    this.forwardMcp(meta, res, { type: 'mcp_admin', change }, (status, body) => {
+      this.sendJson(res, status === 200 && (body as { error?: string }).error ? 400 : status, body);
+    });
+  }
+
+  private forwardMcp(meta: ConnMeta, res: ServerResponse, packet: Record<string, unknown>, respond: (status: number, body: unknown) => void) {
+    const pending = meta.mcpPending ??= new Map();
+    const requestId = randomUUID();
+    const finish = (status: number, body: unknown) => {
+      if (!pending.delete(requestId)) return;
+      clearTimeout(timeout);
+      if (!res.destroyed) respond(status, body);
+    };
+    const timeout = setTimeout(() => finish(504, { error: 'execution_unconfirmed' }), 35_000);
+    pending.set(requestId, finish);
+    res.once('close', () => { pending.delete(requestId); clearTimeout(timeout); });
+    if (!meta.ws.sendText(JSON.stringify({ ...packet, requestId }))) {
+      finish(503, { error: 'node_unavailable' });
+    }
+  }
+
   private async handleHttp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const url = new URL(req.url ?? '/', 'http://localhost');
     const path = url.pathname;
@@ -373,6 +466,11 @@ export class PipiE2EERelayServer {
 
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
+
+    const nodeMcp = /^\/mcp\/([a-zA-Z0-9_-]{8,64})$/.exec(path);
+    if (nodeMcp) return this.handleNodeMcp(req, res, nodeMcp[1]!);
+    const mcpAdmin = /^\/api\/devices\/([a-zA-Z0-9_-]{8,64})\/mcp$/.exec(path);
+    if (mcpAdmin && (method === 'GET' || method === 'PUT')) return this.handleMcpAdmin(req, res, mcpAdmin[1]!);
 
     if (path === '/healthz') {
       this.sendJson(res, 200, { ok: true, service: 'pipibot-relay', zeroKnowledgeE2EE: true, ...this.getStats() });
@@ -498,8 +596,8 @@ export class PipiE2EERelayServer {
         const socket = this.rooms.get(hostId)?.hostSocket;
         const node = socket?.readyState === 'open' ? this.conns.get(socket.id)?.managedNode : undefined;
         if (node?.userId !== user.id) return [];
-        const { version, appliedRevision, autoUpgradeEnabled } = node;
-        return [[hostId, { version, appliedRevision, autoUpgradeEnabled }]];
+        const { version, mcpAdmin, appliedRevision, autoUpgradeEnabled } = node;
+        return [[hostId, { version, mcpAdmin, appliedRevision, autoUpgradeEnabled }]];
       }));
       this.sendJson(res, 200, { ok: true, user, devices, accessToken: token, managedNodes, managedNodePolicy: this.auth.getManagedNodePolicy(user.id) }, {
         'Cache-Control': 'no-store',
@@ -840,7 +938,7 @@ export class PipiE2EERelayServer {
       this.sendJson(res, 200, {
         version: cliVersion,
         protocol: 1,
-        features: ['fleet-tasks', 'direct-rpc', 'artifact-chunks', 'edge-bridge'],
+        features: ['fleet-tasks', 'direct-rpc', 'artifact-chunks', 'edge-bridge', 'node-mcp', 'mcp-catalog', 'mcp-admin'],
         updatedAt: new Date().toISOString(),
         artifacts: {
           node: nodeSrc
@@ -1040,6 +1138,19 @@ export class PipiE2EERelayServer {
       return;
     }
 
+    if (type === 'mcp_grants' && meta.role === 'host' && meta.managedNode) {
+      meta.mcpDigests = new Set(Array.isArray(msg.digests) ? msg.digests.filter((digest) =>
+        typeof digest === 'string' && /^[a-f0-9]{64}$/.test(digest)) : []);
+      return;
+    }
+    if (type === 'mcp_response' && meta.role === 'host' && typeof msg.requestId === 'string') {
+      const finish = meta.mcpPending?.get(msg.requestId);
+      if (msg.unauthorized) finish?.(401, undefined);
+      else if (msg.reply && typeof msg.reply === 'object') finish?.(200, msg.reply);
+      else finish?.(502, { error: 'invalid_node_response' });
+      return;
+    }
+
     if (type === 'managed_node_policy_applied' && meta.role === 'host' && meta.managedNode) {
       if (msg.revision === this.auth.getManagedNodePolicy(meta.managedNode.userId).revision &&
           typeof msg.autoUpgradeEnabled === 'boolean') {
@@ -1088,6 +1199,7 @@ export class PipiE2EERelayServer {
       meta.role = 'host';
       meta.hostId = hostId;
       meta.managedNode = undefined;
+      meta.mcpDigests = undefined;
 
       // Optional unified-account auto-registration when host supplies an accessToken
       const accessToken = typeof msg.accessToken === 'string' ? msg.accessToken : undefined;
@@ -1119,7 +1231,7 @@ export class PipiE2EERelayServer {
               workspacePath: typeof msg.workspacePath === 'string' ? msg.workspacePath : undefined,
             });
             if (typeof msg.managedNodeVersion === 'string' && /^\d+\.\d+\.\d+$/.test(msg.managedNodeVersion)) {
-              meta.managedNode = { userId: user.id, version: msg.managedNodeVersion };
+              meta.managedNode = { userId: user.id, version: msg.managedNodeVersion, mcpAdmin: msg.mcpAdmin === true };
             }
           } else {
             this.auth.touchDeviceByHostId(user.id, hostId);
@@ -1201,6 +1313,7 @@ export class PipiE2EERelayServer {
   }
 
   private handleWsClose(meta: ConnMeta): void {
+    meta.mcpPending?.forEach((finish) => finish(503, { error: 'execution_unconfirmed' }));
     this.conns.delete(meta.ws.id);
     const curIpCount = this.ipConnCount.get(meta.ip) ?? 0;
     if (curIpCount <= 1) this.ipConnCount.delete(meta.ip);

@@ -1,6 +1,6 @@
 # 一个 PiPiBot，多台设备一起工作
 
-本文对应仓库中的 0.15.0 节点客户端。使用前先确认部署的 Relay 提供 `/cli/version.json`，清单的 `features` 包含 `fleet-tasks`。网站、节点客户端和 Apple 应用分别发布。旧版网站不会因为本地源码更新而自动获得这些功能。
+本文对应仓库中的 0.17.0 完整版节点客户端。使用前先确认部署的 Relay 提供 `/cli/version.json`，清单的 `features` 包含 `fleet-tasks`。网站、节点客户端和 Apple 应用分别发布。旧版网站不会因为本地源码更新而自动获得这些功能。
 
 ## 日常使用
 
@@ -43,6 +43,65 @@ pipibot up -d --name "MacBook Air"
 - 完整版节点与 Apple 客户端的任务请求优先尝试能到达的私网 IPv4 或组网地址。直连通过加密信封传输，无法连接时回到加密 WebSocket 中继。网页连接 Node 主控主要经中继。未实现任意公网 NAT 穿透。可用 `"direct": false` 关闭本机直连监听，或用 `"address"` 指定可用私网接口。写请求发出后若回执不明，先刷新任务再决定是否重试。
 - 两个远程执行端间传文件时经过主控，按 192 KiB 分块，从接收端已有字节数接续，末尾核对 SHA-256。目录服务不保存明文包。一次步骤支持一个输入和一个输出，原件及分块留在执行端的 `work/<步骤ID>/`，当前没有自动清理。只传已声明的文件，工程目录及依赖不会随任务复制。
 - Lite 和 Edge 经 HTTPS 长轮询，服务端能读取命令和结果。只应接入自己信任的设备、账号和服务。外部 Agent 是否将内容发送给模型服务由各自配置决定。
+
+## 外部 Agent 通过 MCP 接管节点
+
+每台运行完整版 `pipibot up` 的电脑都有独立的 MCP 地址，默认没有授权。外部 Agent 通过 HTTPS 请求 Relay，Relay 经节点主动建立的 `/ws` 连接转发，不需要 `--home`、Tailscale 或新增节点入站端口。Lite、Edge 和仅运行 Apple 控制端的设备不提供这个入口。
+
+**部署前提**：更新 Node Relay 和独立 CLI，确认 `/cli/version.json` 包含 `node-mcp`、`mcp-catalog` 和 `mcp-admin`，并检查发布的 CLI 版本。若部署目录有 `cli/pipibot.ts`，它优先于源码，发布时也要更新。将 `/mcp/*`、`/api/devices/*/mcp` 和 `/ws` 路由到同一 Relay 实例，保留 `Authorization`、MCP 请求头和原始对外主机名、协议，不要记录授权头或请求正文。升级旧节点后，在空闲时重启其后台进程。
+
+### 在 Web 上为外部客户端签发 Token
+
+1. 使用设备所属账号登录 `/login`，在「我的设备」找到在线的完整版节点，打开「管理 MCP」。入口只在节点报告支持 Web 管理时出现。
+2. 填写客户端名称，选择「只读会话」「自选工具」或「完整控制」。建议先用「自选工具」，按名称搜索或按分组勾选。「全选匹配项」只选当前搜索结果。对支持工具数量有限的客户端，优先勾选少量常用工具。
+3. 生成 Token 后，选择「复制 MCP 配置」粘贴到兼容客户端，或分别复制地址和 Token。浏览器生成随机 Token，签发时仅把摘要发给节点；关闭窗口后不能取回明文。遗失时撤销并重新签发。
+4. 每个客户端可独立撤销。Web 和 CLI 共用节点授权文件。节点离线时无法在 Web 上修改授权，可在本机用 CLI 撤销。
+
+### 节点如何发现工具
+
+| 来源 | 暴露规则 |
+| --- | --- |
+| 会话与文件 | 节点信息、会话接管、终端、目录、批量读取、行范围读取、文件校验、复制、移动、写入和单处文本替换 |
+| Agent 和 Fleet | 已识别的 Agent 生成 `agent_*` 工具；`fleet.json` 中不要求确认的工具生成 `fleet_*`，参数来自其模板。需要确认的工具仍走原任务审批流程 |
+| 浏览器 | 检测到受支持的 Chromium 内核浏览器或已有运行中的浏览器时，提供标签页、导航、页面快照、截图、点击、键盘和滚动操作 |
+| Git 和代码搜索 | 找到 Git 时提供状态、历史、差异、分支、工作树等结构化工具；找到 ripgrep 时提供 `find_files` 和 `search_text` |
+| 本机命令 | 扫描节点进程 `PATH` 中的绝对目录，按顺序去重可执行文件，Windows 只扫描 `.exe`。普通命令名变为 `cmd_*`，特殊名称映射为带摘要的 `bin_*`。不读取交互式 Shell 的别名、函数，也不自动加载其他客户端的 MCP 配置 |
+
+例如，节点装有 Git 时，`git_status` 可以直接查看改动，`cmd_git` 则接收 `{"args":["status","--short"],"cwd":"/path/to/project"}`。命令通过独立参数执行，不会展开 Shell 变量；命令和 Fleet 模板的单次执行限时 15 秒，长任务使用会话。安装新命令后，重新打开管理面板或从头请求 `tools/list` 即可刷新。修改进程的 `PATH`、Agent 或 Fleet 配置后需重启节点。
+
+完整控制包含此后新发现的工具；自选授权按工具名保存，节点对列表和实际调用应用相同限制。`tools/list` 每页最多 100 项，按 `nextCursor` 获取后续页。获得 `search_tools` 授权的客户端可按关键字查找本授权范围内的工具。**选工具不是系统沙箱**：解释器、Shell、Agent、可写文件等入口可能间接执行其他命令。
+
+### 用 CLI 管理同一批授权
+
+在目标电脑执行前两行登录并启动（已在线的新版节点可跳过）。每个外部客户端单独签发一个 Token，按需要选择只读或控制，不必同时创建两种：
+
+```bash
+pipibot login
+pipibot up -d
+pipibot mcp create reviewer
+pipibot mcp create assistant --control
+pipibot mcp list
+```
+
+`create` 仅显示一次 Token。把输出的 URL 和授权头配置到支持 Streamable HTTP 和自定义 Bearer 请求头的 MCP 客户端。以下是配置示例，实际字段以客户端为准；用客户端的密钥存储保存 Token，不要提交到项目仓库。接入多台电脑时，每台配置一个不同名称的服务器。
+
+```json
+{
+  "mcpServers": {
+    "pipibot-mac": {
+      "type": "http",
+      "url": "https://pipibot.jimizhou.com/mcp/<hostId>",
+      "headers": { "Authorization": "Bearer <本机签发的完整Token>" }
+    }
+  }
+}
+```
+
+- **只读**：`node_info` 查看节点和已安装的 Agent，`list_sessions` 找到会话 ID，`get_session` 查看状态和近期输出。可看到其他客户端的会话内容，输出可能含敏感信息。
+- **控制**：用 `dispatch_agent` 启动 Agent 或持久终端（`agent: "shell"`），用 `get_session` 轮询。对其他客户端持有的运行中 TUI，先 `takeover_session` 转移输入权，再 `send_input` 发送一行或 `send_keys` 发送原始按键。非交互任务不能接管输入。`stop_session` 可停止运行中的任务。
+- **主机权限**：控制授权还提供 `run_shell`、`list_directory` 和 `read_file`。它等同于以节点进程用户执行任意命令，工作目录不是沙箱。只给完全信任的客户端签发控制授权。
+
+在目标电脑执行 `pipibot mcp revoke assistant` 可撤销后续调用，不会自动终止已启动的进程。授权变更不需要重启。节点授权文件只保存名称、权限、可选工具清单和 Token 的 SHA-256 摘要。与原有端到端加密的设备通信不同，**MCP 的 HTTPS 在 Relay 终止，Relay 能读取 Token、命令和结果**。仅使用可信中继。节点离线时不排队，收到 `execution_unconfirmed` 时先核对状态，避免重复执行。
 
 ## 两台电脑可复现的工作流
 

@@ -65,6 +65,10 @@ Want an assistant running 24/7 on a home server or VPS?
 npm i -g @pipibot/daemon && pipibot-daemon start
 ```
 
+### 4. External agents via MCP (optional)
+
+With the full `pipibot up` CLI and an updated relay, each node can [accept MCP clients over HTTPS](docs/architecture/09-PERSONAL-AGENT-FLEET.md#外部-agent-通过-mcp-接管节点) without Tailscale. Open **My Devices → Manage MCP** to browse discovered tools, issue a per-client token, copy the client configuration or revoke access. Read-only is the default. Full control allows terminal takeover and arbitrary commands as the node user. The relay can read MCP tokens, requests and results.
+
 ---
 
 <details>

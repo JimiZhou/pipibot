@@ -6,9 +6,11 @@
 import assert from 'node:assert/strict';
 import { promisify } from 'node:util';
 import { execFile, execFileSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createHash, randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
 import { FleetPeer, resolveWindowsAgent, PIPIBOT_CLI_VERSION, checkAndUpgradeCli, PipiCliAgentRelayHost } from '../../daemon/src/relay-agent-host.ts';
@@ -757,6 +759,172 @@ async function waitUntil(cond: () => boolean | Promise<boolean>, timeoutMs = 300
   }
   throw new Error('Timed out waiting for condition');
 }
+
+test('Node MCP: local grants, remote tools and takeover of a live PiPiBot terminal through the relay', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pipibot-mcp-'));
+  const relay = new PipiE2EERelayServer({ host: '127.0.0.1', port: 0, auth: { inMemory: true, exposeDevOtp: true } });
+  const { port } = await relay.start();
+  const relayOrigin = `http://127.0.0.1:${port}`;
+  const service = relay.getAuthService();
+  const email = 'node-mcp@pipibot.dev';
+  const login = service.verifyEmailOtp(email, (await service.sendEmailOtp(email)).devCode!);
+  const identity = generateE2EEIdentity();
+  const auth = { user: login.user!, accessToken: login.accessToken!, relayOrigin, hostId: identity.hostId,
+    hostPrivateKeyB64Url: Buffer.from(identity.privateKeyHex, 'hex').toString('base64url'),
+    hostPublicKeyB64Url: identity.publicKeyB64Url, updatedAt: new Date().toISOString() };
+  const authPath = join(root, 'cli-auth.json');
+  const sessionDir = join(root, 'cli-sessions', auth.user.id, auth.hostId);
+  const configPath = join(root, 'fleet.json');
+  writeFileSync(authPath, JSON.stringify(auth));
+  writeFileSync(configPath, JSON.stringify({ direct: false, tools: {
+    greet: { command: process.execPath, args: ['-e', 'console.log(process.argv[1])', '{prompt}'] },
+    gated: { command: process.execPath, confirm: true },
+  }, agents: { custom: {
+    name: 'Local echo', command: process.execPath, args: ['-e', 'console.log(process.argv[1])', '{prompt}'],
+    interactiveArgs: ['-e', "console.log('ready'); process.stdin.once('data', buf => { console.log('received=' + buf); process.exit(0); })"],
+  } } }));
+  const host = new PipiCliAgentRelayHost(auth, { configPath, sessionDir, workspacePath: root, harnessIds: [] });
+  const peer = new FleetPeer(auth, { name: 'test', isOnline: true, hostId: auth.hostId, hostPubKey: auth.hostPublicKeyB64Url, direct: [] });
+  const cli = (...args: string[]) => execFileSync(process.execPath, ['--experimental-strip-types', '--no-warnings',
+    fileURLToPath(new URL('../../daemon/src/relay-agent-host.ts', import.meta.url)), 'mcp', ...args],
+    { encoding: 'utf8', env: { ...process.env, PIPIBOT_CLI_AUTH_FILE: authPath } });
+  const endpoint = relayOrigin + '/mcp/' + auth.hostId;
+  const admin = (token: string, change?: object) => fetch(relayOrigin + '/api/devices/' + auth.hostId + '/mcp', {
+    method: change ? 'PUT' : 'GET', body: change && JSON.stringify(change),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Origin: relayOrigin },
+  });
+  const post = (token: string, rpc: object, origin = relayOrigin, headers: Record<string, string> = {}) => fetch(endpoint, { method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Origin: origin, ...headers },
+    body: JSON.stringify({ jsonrpc: '2.0', ...rpc }) });
+  const request = async (token: string, method: string, params: object = {}) => {
+    const response = await post(token, { id: 'id-1', method, params });
+    assert.equal(response.status, 200);
+    const rpc = await response.json();
+    assert.equal(rpc.id, 'id-1');
+    return rpc;
+  };
+  const call = async (token: string, name: string, args: object = {}) => {
+    const rpc = await request(token, 'tools/call', { name, arguments: args });
+    assert.equal(rpc.error, undefined);
+    return JSON.parse(rpc.result.content[0].text);
+  };
+  const originalPath = process.env.PATH;
+  try {
+    const created = cli('create', 'viewer');
+    assert.ok(created.includes(endpoint));
+    const viewer = created.split('Bearer ')[1]!.trim();
+    assert.equal((await post(viewer, { id: 1, method: 'ping' })).status, 503);
+    await host.start();
+    const online = async (token: string) => (await post(token, { id: 0, method: 'ping' })).status === 200;
+    await waitUntil(() => online(viewer));
+    assert.equal((await post(auth.accessToken, {})).status, 401);
+    assert.equal((await post('pipi_mcp_' + 'x'.repeat(43), {})).status, 401);
+    assert.equal((await post(viewer, {}, 'https://untrusted.example')).status, 403);
+    assert.equal((await fetch(endpoint)).status, 405);
+    assert.equal((await request(viewer, 'initialize', { protocolVersion: '2025-06-18' })).result.protocolVersion, '2025-06-18');
+    assert.equal((await post(viewer, { method: 'notifications/initialized' })).status, 202);
+    const modern = { 'MCP-Protocol-Version': '2026-07-28', 'Mcp-Method': 'server/discover' };
+    const _meta = { 'io.modelcontextprotocol/protocolVersion': '2026-07-28', 'io.modelcontextprotocol/clientCapabilities': {} };
+    const discovery = await post(viewer, { id: 1, method: 'server/discover', params: { _meta } }, relayOrigin, modern);
+    const { result } = await discovery.json();
+    assert.equal(result.resultType, 'complete');
+    assert.equal(result._meta['io.modelcontextprotocol/serverInfo'].name, 'pipibot-node');
+    const info = { id: 2, method: 'tools/call', params: { name: 'node_info', _meta } };
+    assert.equal((await post(viewer, info, relayOrigin, modern)).status, 400);
+    assert.equal((await post(viewer, info, relayOrigin, { ...modern, 'Mcp-Method': 'tools/call', 'Mcp-Name': 'node_info' })).status, 200);
+    assert.deepEqual((await request(viewer, 'tools/list')).result.tools.map((tool: { name: string }) => tool.name), ['node_info', 'list_sessions', 'get_session']);
+    assert.equal((await request(viewer, 'tools/call', { name: 'run_shell', arguments: { command: 'echo denied' } })).error.code, -32602);
+    const control = cli('create', 'external', '--control').split('Bearer ')[1]!.trim();
+    assert.ok(!cli('list').includes(control));
+    assert.ok(!readFileSync(join(sessionDir, 'mcp-grants.json'), 'utf8').includes(control));
+    await waitUntil(() => online(control));
+    const outsider = 'mcp-other@pipibot.dev';
+    const other = service.verifyEmailOtp(outsider, (await service.sendEmailOtp(outsider)).devCode!);
+    assert.equal((await admin(other.accessToken!, { action: 'revoke', name: 'viewer' })).status, 404);
+    assert.equal((await admin(control)).status, 401);
+    const catalog = await (await admin(auth.accessToken)).json();
+    assert.deepEqual(catalog.grants, [{ name: 'viewer', scope: 'observe' }, { name: 'external', scope: 'control' }]);
+    assert.ok(catalog.tools.some((tool: { name: string }) => tool.name === 'agent_custom'));
+    assert.ok(!catalog.tools.some((tool: { name: string }) => tool.name === 'fleet_gated'));
+    const client = 'pipi_mcp_' + randomBytes(32).toString('base64url');
+    const digest = createHash('sha256').update(client).digest('hex');
+    const selection = ['fleet_greet', 'get_session'];
+    if (process.platform !== 'win32') {
+      process.env.PATH = root + delimiter + originalPath;
+      for (let index = 0; index < 101; index++) symlinkSync(process.execPath, join(root, 'test-probe-' + index));
+      const first = (await request(control, 'tools/list')).result;
+      assert.equal(first.tools.length, 100);
+      const second = (await request(control, 'tools/list', { cursor: first.nextCursor })).result;
+      assert.ok(second.tools.length);
+      const found = await call(control, 'search_tools', { query: 'test-probe-100' });
+      assert.equal(found.tools[0].name, 'cmd_test-probe-100');
+      selection.push('cmd_test-probe-100');
+    }
+    const change = { action: 'create', name: 'webAgent', scope: 'custom', digest, tools: selection };
+    assert.equal((await admin(auth.accessToken, { ...change, tools: ['missing'] })).status, 400);
+    assert.equal((await admin(auth.accessToken, change)).status, 200);
+    assert.equal((await admin(auth.accessToken, change)).status, 400);
+    assert.ok(cli('list').includes('webAgent'));
+    assert.deepEqual((await request(client, 'tools/list')).result.tools.map((tool: { name: string }) => tool.name).sort(), selection.sort());
+    assert.equal((await request(client, 'tools/call', { name: 'run_shell', arguments: { command: 'echo forbidden' } })).error.code, -32602);
+    assert.match((await call(client, 'fleet_greet', { prompt: 'fleet-ok' })).stdout, /fleet-ok/);
+    if (process.platform !== 'win32') {
+      const result = await call(client, 'cmd_test-probe-100', { args: ['-e', 'console.log(process.argv[1])', 'literal $HOME'] });
+      assert.equal(result.stdout.trim(), 'literal $HOME');
+      process.env.PATH = originalPath;
+      const refreshed = (await request(client, 'tools/list')).result;
+      assert.equal(refreshed.tools.length, 2);
+    }
+    assert.equal((await admin(auth.accessToken, { action: 'revoke', name: 'webAgent' })).status, 200);
+    assert.equal((await post(client, { id: 1, method: 'ping' })).status, 401);
+    assert.equal((await post(control, { method: 'tools/call' })).status, 400);
+    assert.equal((await request(control, 'tools/call', { name: 'send_input', arguments: { sessionId: 'agt_x', text: 'test', forceTakeover: 'true' } })).error.code, -32602);
+    assert.equal((await call(viewer, 'node_info')).hostId, auth.hostId);
+    assert.match((await call(control, 'run_shell', { command: 'echo mcp-ok' })).stdout, /mcp-ok/);
+    await call(control, 'write_file', { path: 'demo.txt', content: 'local test' });
+    await call(control, 'replace_text', { path: 'demo.txt', before: 'test', after: 'workspace' });
+    const listing = await call(control, 'list_directory');
+    assert.ok(listing.entries.some((entry: { name: string }) => entry.name === 'demo.txt'));
+    assert.equal((await call(control, 'read_file', { path: 'demo.txt' })).content, 'local workspace');
+    await call(control, 'copy_file', { path: 'demo.txt', destination: 'copy.txt' });
+    await call(control, 'move_file', { path: 'copy.txt', destination: 'moved.txt' });
+    assert.equal((await call(control, 'read_files', { paths: ['demo.txt', 'moved.txt'] })).files[1].content, 'local workspace');
+    assert.equal((await call(control, 'read_lines', { path: 'demo.txt', start: 1 })).content, 'local workspace');
+    assert.equal((await call(control, 'file_checksum', { path: 'moved.txt' })).sha256, createHash('sha256').update('local workspace').digest('hex'));
+    if (catalog.tools.some((tool: { name: string }) => tool.name === 'git_status')) {
+      execFileSync('git', ['init', '-q'], { cwd: root });
+      assert.match((await call(control, 'git_status')).stdout, /demo.txt/);
+    }
+    if (catalog.tools.some((tool: { name: string }) => tool.name === 'search_text')) {
+      assert.match((await call(control, 'search_text', { query: 'local workspace' })).stdout, /demo.txt/);
+    }
+    const run = await call(control, 'dispatch_agent', { agent: 'custom', prompt: 'mcp-agent' });
+    await waitUntil(async () => (await call(viewer, 'get_session', { sessionId: run.session.id })).session.outputLines.includes('mcp-agent'));
+    assert.equal((await call(viewer, 'list_sessions')).sessions[0].id, run.session.id);
+    if (process.platform !== 'win32') {
+      const terminal = await peer.request('/api/agents/run', { agent: 'custom', mode: 'tui' });
+      const sessionId = terminal.session.id;
+      const output = async () => (await call(viewer, 'get_session', { sessionId })).session.outputLines.join('\n');
+      await waitUntil(async () => (await output()).includes('ready'));
+      assert.equal((await call(control, 'send_input', { sessionId, text: 'wrong' })).error, 'owned_by_another_client');
+      const taken = await call(control, 'takeover_session', { sessionId });
+      assert.equal(taken.previousOwner, terminal.session.ownerClientId);
+      assert.equal(taken.ownerClientId, 'mcp:external');
+      assert.equal((await call(control, 'send_keys', { sessionId, raw: 'from-' })).ok, true);
+      assert.equal((await call(control, 'send_input', { sessionId, text: 'mcp' })).ok, true);
+      await waitUntil(async () => (await output()).includes('received=from-mcp'));
+    }
+    cli('revoke', 'external');
+    assert.equal((await post(control, { id: 1, method: 'tools/list' })).status, 401);
+    assert.equal(await online(viewer), true);
+  } finally {
+    process.env.PATH = originalPath;
+    peer.close();
+    host.stop();
+    await relay.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});
 
 test('One home runs parallel device tools, resumes a large artifact, and accepts follow-ups from another client', async () => {
   const root = mkdtempSync(join(tmpdir(), 'pipibot-home-'));

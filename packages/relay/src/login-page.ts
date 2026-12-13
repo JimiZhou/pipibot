@@ -488,7 +488,34 @@ export function renderLoginAndDevicesHTML(): string {
       border-top: 1px solid var(--border);
       flex-wrap: wrap;
     }
+    #mcpPanel {
+      width: min(560px, 94vw); max-height: 90dvh; margin: auto; padding: 22px;
+      border: 1px solid var(--border); border-radius: 18px; color: var(--ink);
+      background: var(--card-solid); box-shadow: var(--shadow-card); font-size: 14px;
+    }
+    #mcpPanel::backdrop { background: var(--border-strong); backdrop-filter: blur(5px); }
+    #mcpPanel [hidden] { display: none; }
+    #mcpPanel h2 { font-size: 18px; font-weight: 500; overflow-wrap: anywhere; margin: 0; }
+    .mcp-line { display: flex; align-items: center; gap: 8px; justify-content: space-between; margin: 10px 0; flex-wrap: wrap; }
+    .mcp-line > input, .mcp-line > label { flex: 1; min-width: 140px; }
+    .mcp-line select { display: block; height: 44px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--border-strong); color: var(--ink); background: var(--surface); font: inherit; }
+    #mcpForm label > * { width: 100%; margin-top: 6px; }
+    #mcpPanel .mcp-muted { color: var(--secondary); font-size: 13px; overflow-wrap: anywhere; }
+    #mcpPanel .mcp-line:first-child { margin-top: 0; }
+    #mcpPanel .mcp-line > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+    #mcpPanel .mcp-line > span:only-child { flex-basis: 100%; }
+    #mcpList { overflow-y: auto; max-height: 26dvh; }
+    #mcpList label { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
+    #mcpList label input { width: 16px; height: 16px; flex-shrink: 0; margin: 0; }
+    #mcpList label span { width: auto; margin: 0; }
+    #mcpList small { display: block; color: var(--secondary); }
+    #mcpPanel textarea { width: 100%; resize: vertical; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--ink); padding: 10px; font-size: 13px; }
+    #mcpGrants { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border); }
+    #mcpGrants details { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+    #mcpGrants summary { cursor: pointer; }
+    #mcpPanel footer { margin-top: 14px; line-height: 1.5; }
     @media (max-width: 520px) {
+      #mcpPanel { padding: 16px; }
       .card { padding: 24px 18px 22px; border-radius: 18px; }
       .nav-right { min-width: 0; }
       .nav-link { display: none; }
@@ -645,6 +672,55 @@ export function renderLoginAndDevicesHTML(): string {
       </section>
     </div>
   </main>
+
+  <dialog id="mcpPanel" aria-labelledby="mcpTitle">
+    <div class="mcp-line">
+      <h2 id="mcpTitle"></h2>
+      <button class="btn sm ghost" id="mcpClose">关闭</button>
+    </div>
+    <div class="mcp-line">
+      <span id="mcpUrl" class="mcp-muted"></span>
+      <button class="btn sm" id="mcpCopyUrl">复制地址</button>
+    </div>
+    <div id="mcpMsg" class="msg" role="status"></div>
+    <form id="mcpForm" hidden>
+      <div class="mcp-line">
+        <label>客户端名称<input id="mcpName" type="text" autocomplete="off" required maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\\-]{0,63}" placeholder="claude-code" /></label>
+        <label>授权范围<select id="mcpScope">
+          <option value="observe">只读会话</option>
+          <option value="custom">自选工具</option>
+          <option value="control">完整控制</option>
+        </select></label>
+      </div>
+      <details id="mcpCatalog">
+        <summary id="mcpCount"></summary>
+        <div class="mcp-line">
+          <input type="text" id="mcpSearch" placeholder="搜索工具或命令" aria-label="搜索工具或命令" />
+          <select id="mcpGroup" aria-label="工具分组"></select>
+        </div>
+        <div class="mcp-line">
+          <span class="mcp-muted" id="mcpMatches"></span>
+          <button type="button" class="btn sm" id="mcpSelect">全选匹配项</button>
+          <button type="button" class="btn sm ghost" id="mcpClear">清空选择</button>
+        </div>
+        <div id="mcpList"></div>
+      </details>
+      <div class="mcp-line">
+        <span class="mcp-muted" id="mcpRisk"></span>
+        <button id="mcpCreate" class="btn sm primary">生成 Token</button>
+      </div>
+    </form>
+    <section id="mcpSecret" hidden>
+      <div class="mcp-line"><span>Token 仅显示一次</span><button class="btn sm" id="mcpCopyToken">复制 Token</button></div>
+      <textarea id="mcpConfig" rows="9" readonly aria-label="MCP 配置" autocomplete="off"></textarea>
+      <div class="mcp-line">
+        <button class="btn sm ghost" id="mcpDone">清除并返回</button>
+        <button class="btn sm primary" id="mcpCopyConfig">复制 MCP 配置</button>
+      </div>
+    </section>
+    <section id="mcpGrants"></section>
+    <footer class="mcp-muted">中继可读取 MCP 请求和结果。工具选择限制调用入口，不隔离系统权限。</footer>
+  </dialog>
 
   <script>
     const params = new URLSearchParams(location.search);
@@ -861,13 +937,178 @@ export function renderLoginAndDevicesHTML(): string {
               '</div>' +
             '</div>' +
             '<div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">' +
+              (managed?.mcpAdmin ? '<button class="btn sm mcp-open">管理 MCP</button>' : '') +
               (dev.isOnline ? '<a class="btn primary sm" href="' + connectUrl + '">打开</a>' : '<span style="font-size:12px;color:var(--muted);padding:0 6px;">离线</span>') +
               '<button class="btn sm ghost" onclick="removeDevice(\\'' + dev.id + '\\')">移除</button>' +
             '</div>';
+          if (managed?.mcpAdmin) item.querySelector('.mcp-open').onclick = () => openMcp(dev);
           listEl.appendChild(item);
         }
       }
     }
+
+    const mcp = Object.fromEntries(Array.from(document.querySelectorAll('[id^="mcp"]'), el => [el.id.slice(3), el]));
+    const selectedTools = new Set();
+    let mcpTools = [];
+    let mcpHost = '';
+    let mcpRequest;
+
+    function resetSecret() {
+      mcp.Config.value = '';
+      mcp.CopyToken.onclick = null;
+      mcp.Secret.hidden = true;
+      mcp.Msg.className = 'msg';
+    }
+
+    mcp.Close.onclick = () => mcp.Panel.close();
+    mcp.Panel.onclose = () => {
+      mcpRequest?.abort();
+      resetSecret();
+    };
+    mcp.Done.onclick = () => {
+      resetSecret();
+      mcp.Form.hidden = false;
+      mcp.Name.value = '';
+      mcp.Name.focus();
+    };
+
+    async function copyMcp(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showMsg('mcpMsg', '已复制', 'ok');
+      } catch {
+        showMsg('mcpMsg', '无法访问剪贴板，请手动选择并复制。', 'err');
+      }
+    }
+    mcp.CopyUrl.onclick = () => copyMcp(mcp.Url.textContent);
+    mcp.CopyConfig.onclick = () => copyMcp(mcp.Config.value);
+
+    async function manageMcp(change) {
+      const token = localStorage.getItem('pipibot_access_token');
+      mcpRequest = new AbortController();
+      mcp.Msg.className = 'msg';
+      const res = await fetch('/api/devices/' + encodeURIComponent(mcpHost) + '/mcp', {
+        method: change ? 'PUT' : 'GET', signal: mcpRequest.signal, cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+        body: change ? JSON.stringify(change) : undefined,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      mcp.Grants.replaceChildren();
+      if (!data.grants.length) mcp.Grants.textContent = '尚未授权任何客户端。';
+      for (const grant of data.grants) {
+        const row = document.createElement('div');
+        row.className = 'mcp-line';
+        const scope = grant.scope === 'custom' ? grant.tools.length + ' 项工具' : grant.scope === 'control' ? '完整控制' : '只读会话';
+        const label = escapeHtml(grant.name) + ' · ' + scope;
+        row.innerHTML = (grant.tools ? '<details><summary>' + label + '</summary><div class="mcp-muted">' +
+          escapeHtml(grant.tools.join(' · ')) + '</div></details>' : '<span>' + label + '</span>') + '<button class="btn sm">撤销</button>';
+        row.querySelector('button').onclick = async (event) => {
+          if (!confirm('撤销 ' + grant.name + ' 的 Token？已启动的任务不会停止。')) return;
+          const button = event.currentTarget;
+          button.disabled = true;
+          try {
+            await manageMcp({ action: 'revoke', name: grant.name });
+            if (grant.name === mcp.Name.value) mcp.Done.click();
+            showMsg('mcpMsg', '已撤销 ' + grant.name, 'ok');
+          } catch (error) { mcpError(error); button.disabled = false; }
+        };
+        mcp.Grants.append(row);
+      }
+      return data;
+    }
+
+    function mcpError(error) {
+      if (error.name === 'AbortError') return;
+      const message = {
+        mcp_name_taken: '名称已存在，请更换名称或先撤销原授权。',
+        invalid_tools: '工具已变化，请重新打开管理面板。',
+        invalid_name: '名称以字母或数字开头，可使用英文、数字、点、短横线和下划线。',
+        unauthenticated: '请重新登录。', mcp_admin_unavailable: '节点不可用，请检查在线状态和版本。',
+      }[error.message];
+      showMsg('mcpMsg', message || '操作未确认，请重新打开面板核对授权。', 'err');
+    }
+
+    async function openMcp(device) {
+      mcpHost = device.hostId;
+      mcp.Title.textContent = device.name + ' · MCP';
+      mcp.Url.textContent = location.origin + '/mcp/' + mcpHost;
+      mcp.Form.reset();
+      mcp.Form.hidden = true;
+      mcp.Catalog.open = false;
+      selectedTools.clear();
+      mcp.Grants.textContent = '正在读取节点工具…';
+      mcp.Panel.showModal();
+      try {
+        const { tools } = await manageMcp();
+        mcpTools = tools.map(tool => ({ ...tool, group: tool.command ? '本机命令' :
+          tool.name.startsWith('git_') ? 'Git' : /file|directory|read_lines|replace_text|search_text/.test(tool.name) ? '文件与搜索' :
+          tool.name.startsWith('browser_') ? '浏览器' : tool.name.startsWith('agent_') ? 'Agent' :
+          tool.name.startsWith('fleet_') ? 'Fleet' : '节点与会话' }));
+        mcp.Group.replaceChildren(new Option('全部分组', ''));
+        for (const group of new Set(mcpTools.map(tool => tool.group))) mcp.Group.add(new Option(group, group));
+        mcp.Form.hidden = false;
+        renderMcpTools();
+      } catch (error) { mcp.Grants.textContent = ''; mcpError(error); }
+    }
+
+    function renderMcpTools() {
+      const custom = mcp.Scope.value === 'custom';
+      const readOnly = mcp.Scope.value === 'observe';
+      const visible = readOnly ? mcpTools.filter(tool => tool.observe) : mcpTools;
+      const query = mcp.Search.value.trim().toLowerCase();
+      const matches = visible.filter(tool => (!mcp.Group.value || tool.group === mcp.Group.value) &&
+        (tool.name + ' ' + (tool.command || tool.description)).toLowerCase().includes(query));
+      const count = custom ? selectedTools.size : visible.length;
+      mcp.Count.textContent = custom ? '已选 ' + count + ' / ' + visible.length + ' 项工具' : '可用工具 · ' + count;
+      mcp.Risk.textContent = readOnly ? '可读取所有会话输出' : custom ? '所选工具可能执行任意命令' : '可执行任意命令，包含以后新增的工具';
+      mcp.Create.disabled = !count;
+      mcp.Matches.textContent = matches.length + ' 个匹配项';
+      mcp.Select.hidden = mcp.Clear.hidden = !custom;
+      mcp.Select.onclick = () => { for (const tool of matches) selectedTools.add(tool.name); renderMcpTools(); };
+      mcp.Clear.onclick = () => { selectedTools.clear(); renderMcpTools(); };
+      mcp.List.innerHTML = matches.map(tool => '<label>' +
+        (custom ? '<input type="checkbox" value="' + escapeHtml(tool.name) + '"' + (selectedTools.has(tool.name) ? ' checked' : '') + '>' : '') +
+        '<span>' + escapeHtml(tool.command || tool.name) + '<small>' + escapeHtml(tool.command ? tool.name : tool.description) + '</small></span></label>').join('');
+    }
+
+    mcp.List.onchange = (event) => {
+      const checkbox = event.target;
+      if (checkbox.checked) selectedTools.add(checkbox.value);
+      else selectedTools.delete(checkbox.value);
+      mcp.Count.textContent = '已选 ' + selectedTools.size + ' / ' + mcpTools.length + ' 项工具';
+      mcp.Create.disabled = !selectedTools.size;
+    };
+    mcp.Scope.onchange = () => {
+      mcp.Catalog.open = mcp.Scope.value === 'custom';
+      mcp.Group.value = mcp.Search.value = '';
+      renderMcpTools();
+    };
+    mcp.Search.oninput = mcp.Group.onchange = renderMcpTools;
+    mcp.Form.onsubmit = async (event) => {
+      event.preventDefault();
+      if (!crypto.subtle) return showMsg('mcpMsg', '请使用 HTTPS 打开管理页面。', 'err');
+      const name = mcp.Name.value;
+      const scope = mcp.Scope.value;
+      const tools = scope === 'custom' ? [...selectedTools] : undefined;
+      if (scope !== 'observe' && !confirm('允许 ' + name + ' 在此设备上执行操作？请仅授权可信客户端。')) return;
+      mcp.Create.disabled = true;
+      try {
+        const token = 'pipi_mcp_' + btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
+          .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
+        const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const digest = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
+        await manageMcp({ action: 'create', name, scope, digest, tools });
+        mcp.Config.value = JSON.stringify({ mcpServers: { ['pipibot-' + mcpHost]: {
+          type: 'http', url: mcp.Url.textContent, headers: { Authorization: 'Bearer ' + token },
+        } } }, null, 2);
+        mcp.CopyToken.onclick = () => copyMcp(token);
+        mcp.Form.hidden = true;
+        mcp.Secret.hidden = false;
+        mcp.CopyConfig.focus();
+      } catch (error) { mcpError(error); }
+      finally { mcp.Create.disabled = false; }
+    };
 
     function renderNodePolicy(policy) {
       for (const input of document.querySelectorAll('#nodePolicyForm input[name]')) {

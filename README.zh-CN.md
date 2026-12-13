@@ -71,6 +71,8 @@ npm i -g @pipibot/daemon && pipibot-daemon start
 
 [查看设备接入、项目绑定、助手复用和跨机工作流示例](docs/architecture/09-PERSONAL-AGENT-FLEET.md)。这条路径需要支持 `fleet-tasks` 的新版中继和节点客户端。
 
+外部 Agent 也可[通过 MCP 接管完整版节点](docs/architecture/09-PERSONAL-AGENT-FLEET.md#外部-agent-通过-mcp-接管节点)，不需要 Tailscale。在新版 Web「我的设备 → 管理 MCP」中搜索节点可用工具、按客户端生成 Token、复制 MCP 配置或撤销授权。默认只读；完整控制允许以节点用户执行任意命令。中继能读取 MCP 请求和结果。
+
 将完整版节点 CLI 用 `pipibot login` 登录到同一个中继账号，再运行 `pipibot up -d`。在中继的「我的设备 → 模型与自动更新」可下发各 Harness 的默认模型和自动升级开关。设备列表显示在线节点已应用的策略状态，离线节点重连后会收到最新版本。
 
 在 Web 工作台的「终端」用结构化输出或 CLI 模式派发任务。打开「跨节点接力」，选择目标节点、已安装的 Harness 和工作目录。任务到达当前轮的检查点后，源节点会发送原任务与最近输出。中继保存加密队列，目标节点恢复上线后继续执行。可以在「接力记录」查看同一任务的历次交接。

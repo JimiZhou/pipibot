@@ -94,6 +94,9 @@ public final class PipiSystemTelemetryMonitor {
 
     private var activeTrackers: [String: ActiveInferenceTracker] = [:]
     private var previousCPUTicks: (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)?
+    private var lastCPUSampleAt: Date?
+    private var smoothedCPUPercent: Double?
+    private var smoothedMemoryGB: Double?
     private var pollTask: Task<Void, Never>?
     private var activeFastPollConsumers: Int = 0
 
@@ -101,24 +104,23 @@ public final class PipiSystemTelemetryMonitor {
         sampleNow()
     }
 
-    // MARK: Polling Lifecycle (Ultra-low overhead)
+    // MARK: Polling Lifecycle (Steady window prevents CPU jitter)
 
     public func beginFastPolling() {
         activeFastPollConsumers += 1
-        sampleNow()
-        restartPollLoop(intervalSeconds: 2.0)
+        restartPollLoop(intervalSeconds: 1.8, firstDelay: 0.6)
     }
 
     public func endFastPolling() {
         activeFastPollConsumers = max(0, activeFastPollConsumers - 1)
         if activeFastPollConsumers == 0 {
-            restartPollLoop(intervalSeconds: 6.0)
+            restartPollLoop(intervalSeconds: 3.5)
         }
     }
 
     public func ensureBackgroundPolling() {
         if pollTask == nil {
-            restartPollLoop(intervalSeconds: 6.0, firstDelay: cpuHistory.isEmpty ? 0.5 : nil)
+            restartPollLoop(intervalSeconds: 3.5, firstDelay: cpuHistory.isEmpty ? 0.9 : nil)
         }
     }
 
@@ -222,13 +224,40 @@ public final class PipiSystemTelemetryMonitor {
         #if os(macOS)
         let host = mach_host_self()
         defer { mach_port_deallocate(mach_task_self_, host) }
-        let cpuPct = sampleCPUUsagePercent(host: host)
-        let memUsedGB = sampleMemoryUsedGB(host: host, totalGB: totalGB)
+        let rawCPU = sampleCPUUsagePercent(host: host)
+        let smoothedCPUValue: Double? = {
+            guard let rawCPU else { return nil }
+            let clamped = min(100, max(0, rawCPU))
+            if let prev = smoothedCPUPercent {
+                // EMA smoothing prevents single-window bursts from making the toolbar readout flicker.
+                let next = prev * 0.72 + clamped * 0.28
+                smoothedCPUPercent = next
+                return next
+            } else {
+                smoothedCPUPercent = clamped
+                return clamped
+            }
+        }()
+
+        let rawMem = sampleMemoryUsedGB(host: host, totalGB: totalGB)
+        let smoothedMemValue: Double? = {
+            guard let rawMem else { return nil }
+            if let prev = smoothedMemoryGB {
+                let next = prev * 0.65 + rawMem * 0.35
+                smoothedMemoryGB = next
+                return next
+            } else {
+                smoothedMemoryGB = rawMem
+                return rawMem
+            }
+        }()
+
         let gpuInfo = sampleMetalVRAM()
-        if memUsedGB != nil { hasMemorySample = true }
+        if smoothedMemValue != nil { hasMemorySample = true }
+        let cpuPct = smoothedCPUValue
         snapshot = PipiSystemTelemetrySnapshot(
             cpuUsagePercent: cpuPct ?? snapshot.cpuUsagePercent,
-            memoryUsedGB: memUsedGB ?? snapshot.memoryUsedGB,
+            memoryUsedGB: smoothedMemValue ?? snapshot.memoryUsedGB,
             memoryTotalGB: totalGB,
             gpuName: gpuInfo.name,
             vramUsedGB: gpuInfo.usedGB,
@@ -251,14 +280,18 @@ public final class PipiSystemTelemetryMonitor {
         #endif
         if let cpuPct {
             cpuHistory.append(cpuPct)
-            if cpuHistory.count > 16 {
-                cpuHistory.removeFirst(cpuHistory.count - 16)
+            if cpuHistory.count > 20 {
+                cpuHistory.removeFirst(cpuHistory.count - 20)
             }
         }
     }
 
     #if os(macOS)
     private func sampleCPUUsagePercent(host: host_t) -> Double? {
+        let now = Date()
+        if let last = lastCPUSampleAt, now.timeIntervalSince(last) < 0.6 {
+            return nil
+        }
         var load = host_cpu_load_info()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.stride / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &load) { ptr in
@@ -268,11 +301,13 @@ public final class PipiSystemTelemetryMonitor {
         }
         guard result == KERN_SUCCESS else { return nil }
         let (user, system, idle, nice) = load.cpu_ticks
+        lastCPUSampleAt = now
         defer { previousCPUTicks = (user, system, idle, nice) }
         guard let prev = previousCPUTicks else { return nil }
         let busy = Double(user &- prev.user) + Double(system &- prev.system) + Double(nice &- prev.nice)
         let total = busy + Double(idle &- prev.idle)
-        return total > 0 ? busy / total * 100 : nil
+        guard total >= 20 else { return nil }
+        return busy / total * 100
     }
 
     private func sampleMemoryUsedGB(host: host_t, totalGB: Double) -> Double? {

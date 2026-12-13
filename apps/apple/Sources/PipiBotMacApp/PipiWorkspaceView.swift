@@ -3279,7 +3279,7 @@ public struct PipiWorkspaceView: View {
                         isComposerFocused = true
                     },
                     onOpenVoiceSettings: {
-                        onOpenSettings(.voice)
+                        onOpenSettings(.general)
                     }
                 )
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))

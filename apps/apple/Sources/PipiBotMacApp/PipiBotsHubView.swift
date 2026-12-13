@@ -3,15 +3,13 @@ import PipiBotKit
 
 private enum PipiBotsHubMode: String, CaseIterable, Identifiable {
     case cards
-    case org
     case space3D
 
     var id: String { rawValue }
 
     func label(_ s: PipiStrings) -> String {
         switch self {
-        case .cards: return s.t("卡片", "Cards")
-        case .org: return s.t("团队架构", "Org")
+        case .cards: return s.t("列表", "Gallery")
         case .space3D: return s.t("3D 空间", "3D Space")
         }
     }
@@ -43,6 +41,7 @@ public struct PipiBotsHubView: View {
     @State private var mode: PipiBotsHubMode = .cards
     @State private var selectedDetailBotId: String? = nil
     @State private var hoveredBotId: String? = nil
+    @State private var isAddCardHovered: Bool = false
 
     public init(
         store: PipiAppStore,
@@ -93,11 +92,7 @@ public struct PipiBotsHubView: View {
                 .fill(PipiTokens.borderSubtle)
                 .frame(height: 1)
 
-            if mode == .cards {
-                cardsGridStage
-            } else if mode == .org {
-                orgChartStage
-            } else {
+            if mode == .space3D && store.isDeveloperModeEnabled {
                 PipiBotHomeSceneView(
                     store: store,
                     collaboratingBotIds: collaboratingBotIds,
@@ -110,6 +105,8 @@ public struct PipiBotsHubView: View {
                     onEditBot: onEditBot,
                     onCreateGroupChat: onCreateGroupChat
                 )
+            } else {
+                cardsGridStage
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -136,15 +133,15 @@ public struct PipiBotsHubView: View {
                 }
             )
             .environment(\.pipiTextScale, store.uiZoomScale)
-            .frame(minWidth: 540, minHeight: 520)
+            .frame(minWidth: 520, minHeight: 480)
         }
     }
 
-    // MARK: - Top Header Bar
+    // MARK: - Minimal Header Bar
 
     private var headerBar: some View {
         HStack(spacing: PipiTokens.spacing12) {
-            VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(s.botHome)
                     .font(PipiTokens.fontTitle)
                     .tracking(PipiTokens.trackingTitle)
@@ -152,16 +149,18 @@ public struct PipiBotsHubView: View {
 
                 Text(summaryText)
                     .font(PipiTokens.fontCaption)
-                    .foregroundStyle(PipiTokens.textSecondary)
+                    .foregroundStyle(PipiTokens.textMuted)
             }
 
             Spacer(minLength: PipiTokens.spacing12)
 
-            PipiSegmentedControl(
-                options: PipiBotsHubMode.allCases,
-                selection: $mode
-            ) { item in
-                item.label(s)
+            if store.isDeveloperModeEnabled {
+                PipiSegmentedControl(
+                    options: PipiBotsHubMode.allCases,
+                    selection: $mode
+                ) { item in
+                    item.label(s)
+                }
             }
 
             PipiActionButton(
@@ -187,192 +186,29 @@ public struct PipiBotsHubView: View {
         .background(PipiTokens.bgCanvas)
     }
 
-    // MARK: - AI Teammate Org Chart Stage (Brigade Mode)
-
-    private var orgChartStage: some View {
-        let roots = store.orgChartRoots()
-        let stackedCount = store.subscriptionAccounts.count
-        let cloudCount = store.cloud24x7TeammatesCount
-        let browserCount = store.isolatedBrowserTeammatesCount
-
-        return ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PipiTokens.spacing20) {
-                // Quiet single-line Brigade status strip (no decorative pills or box-in-box)
-                HStack(spacing: PipiTokens.spacing12) {
-                    Circle()
-                        .fill(store.cloudBrigadeConfig.isCloudReachable ? PipiTokens.stateSuccess : PipiTokens.textMuted)
-                        .frame(width: 6, height: 6)
-                    Text(
-                        s.t(
-                            "AI 队友团队 · \(store.personas.count) 位队友 · \(cloudCount) 位 24/7 云端 · \(browserCount) 个独立浏览器 · \(stackedCount) 个叠加订阅账号",
-                            "AI teammate org · \(store.personas.count) teammates · \(cloudCount) in 24/7 cloud · \(browserCount) isolated browsers · \(stackedCount) stacked subscriptions"
-                        )
-                    )
-                    .font(PipiTokens.fontCaption)
-                    .foregroundStyle(PipiTokens.textSecondary)
-                    Spacer()
-                }
-                .padding(.bottom, 4)
-
-                // Owner root node
-                HStack(spacing: PipiTokens.spacing12) {
-                    Circle()
-                        .fill(PipiTokens.soulPrimary)
-                        .frame(width: 8, height: 8)
-                    Text(s.t("你 · 团队负责人（Owner）", "You · Team Owner"))
-                        .font(PipiTokens.fontHeadline)
-                        .foregroundStyle(PipiTokens.textPrimary)
-                    Text(s.t("· 审批高风险操作与外发内容（Needs You）", "· Approves external posts & critical actions"))
-                        .font(PipiTokens.fontCaption)
-                        .foregroundStyle(PipiTokens.textMuted)
-                    Spacer()
-                }
-                .padding(.horizontal, PipiTokens.spacing16)
-                .padding(.vertical, PipiTokens.spacing12)
-                .background(PipiTokens.bgElevated)
-                .overlay(
-                    RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
-                        .strokeBorder(PipiTokens.borderSubtle, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
-
-                VStack(alignment: .leading, spacing: PipiTokens.spacing12) {
-                    ForEach(roots) { rootBot in
-                        orgChartRow(rootBot, depth: 0)
-                        ForEach(store.orgChartChildren(of: rootBot.id)) { child in
-                            orgChartRow(child, depth: 1)
-                            ForEach(store.orgChartChildren(of: child.id)) { grandChild in
-                                orgChartRow(grandChild, depth: 2)
-                            }
-                        }
-                    }
-                }
-            }
-            .padding(PipiTokens.spacing24)
-            .frame(maxWidth: 1040, alignment: .leading)
-            .frame(maxWidth: .infinity)
-        }
-        .pipiHideScrollbars()
-        .background(PipiTokens.bgSurface.opacity(0.55))
-    }
-
-    private func orgChartRow(_ bot: PipiBotPersona, depth: Int) -> some View {
-        let engineLabel = preferredEngineDisplayLabel(for: bot)
-        let platformsText = bot.browserConfig.enabled
-            ? bot.browserConfig.platforms.map { PipiTeammateBrowserConfig.platformDisplayName($0, lang: lang) }.joined(separator: " / ")
-            : nil
-        let runtimeDotColor: Color = {
-            switch bot.runtimeMode {
-            case .cloud24x7: return PipiTokens.stateSuccess
-            case .hybridFailover: return PipiTokens.soulPrimary
-            case .local: return PipiTokens.textMuted
-            }
-        }()
-
-        return HStack(spacing: PipiTokens.spacing12) {
-            if depth > 0 {
-                Rectangle()
-                    .fill(PipiTokens.borderSubtle)
-                    .frame(width: 1, height: 32)
-                    .padding(.leading, CGFloat(depth) * 24)
-            }
-
-            PipiBotPersonaGlyph(persona: bot, size: 34, isSelected: true)
-
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: PipiTokens.spacing8) {
-                    Text(bot.name(lang))
-                        .font(PipiTokens.fontSubheadline)
-                        .foregroundStyle(PipiTokens.textPrimary)
-                        .lineLimit(1)
-
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(runtimeDotColor)
-                            .frame(width: 6, height: 6)
-                        Text(bot.runtimeMode.label(lang))
-                            .font(PipiTokens.fontMicro.weight(.regular))
-                            .foregroundStyle(PipiTokens.textSecondary)
-                    }
-                }
-
-                let subParts: [String] = [
-                    bot.role(lang),
-                    engineLabel,
-                    bot.subscriptionProvider?.displayName,
-                    platformsText.map { s.t("独立浏览器：\($0)", "Browser: \($0)") }
-                ].compactMap { $0 }.filter { !$0.isEmpty }
-
-                Text(subParts.joined(separator: " · "))
-                    .font(PipiTokens.fontCaption)
-                    .foregroundStyle(PipiTokens.textMuted)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-
-            Spacer(minLength: PipiTokens.spacing8)
-
-            if bot.browserConfig.enabled {
-                PipiActionButton(
-                    s.t("浏览器登录", "Browser"),
-                    systemImage: "globe",
-                    tone: .ghost,
-                    density: .desktopCompact
-                ) {
-                    let firstPlatform = bot.browserConfig.platforms.first ?? "x"
-                    _ = store.launchIsolatedBrowserLoginWindow(botId: bot.id, platformSlug: firstPlatform)
-                }
-            }
-
-            PipiActionButton(
-                s.t("对话", "Chat"),
-                systemImage: "arrow.up.right",
-                tone: .secondary,
-                density: .desktopCompact
-            ) {
-                onOpenBotChat(bot)
-            }
-
-            PipiGhostIconButton(
-                systemImage: "pencil",
-                size: 28,
-                iconSize: 12,
-                accessibilityLabel: s.editBotTitle
-            ) {
-                onEditBot(bot)
-            }
-        }
-        .padding(.horizontal, PipiTokens.spacing16)
-        .padding(.vertical, PipiTokens.spacing12)
-        .background(PipiTokens.bgElevated)
-        .overlay(
-            RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
-                .strokeBorder(PipiTokens.borderSubtle, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
-    }
-
-    // MARK: - Default Cards Grid
+    // MARK: - Favonis Tactile Agent Gallery
 
     private var cardsGridStage: some View {
         ScrollView(showsIndicators: false) {
             LazyVGrid(
                 columns: [
-                    GridItem(.adaptive(minimum: 340, maximum: 560), spacing: PipiTokens.spacing20)
+                    GridItem(.adaptive(minimum: 320, maximum: 520), spacing: PipiTokens.spacing16)
                 ],
-                spacing: PipiTokens.spacing20
+                spacing: PipiTokens.spacing16
             ) {
                 ForEach(store.personas) { bot in
                     botCard(bot)
                 }
+
+                createBotPlaceholderCard
             }
             .padding(PipiTokens.spacing24)
-            .frame(maxWidth: 1160)
+            .frame(maxWidth: 1080)
             .frame(maxWidth: .infinity)
         }
         .pipiHideScrollbars()
         .clipped()
-        .background(PipiTokens.bgSurface.opacity(0.55))
+        .background(PipiTokens.bgCanvas)
     }
 
     private func botCard(_ bot: PipiBotPersona) -> some View {
@@ -381,222 +217,224 @@ public struct PipiBotsHubView: View {
         let isHovered = hoveredBotId == bot.id
         let routineCount = store.routines.filter { $0.personaId == bot.id }.count
         let engineLabel = preferredEngineDisplayLabel(for: bot)
-        let latestSession = latestSession(for: bot)
+        let latest = latestSession(for: bot)
 
-        return VStack(alignment: .leading, spacing: 18) {
+        return VStack(alignment: .leading, spacing: 0) {
+            // Top Clickable Body
             Button {
                 onOpenBotChat(bot)
             } label: {
-                HStack(alignment: .top, spacing: 14) {
-                    PipiBotPersonaGlyph(persona: bot, size: 44, isSelected: true)
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(alignment: .center, spacing: 12) {
+                        PipiBotPersonaGlyph(persona: bot, size: 40, isSelected: true)
 
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: PipiTokens.spacing8) {
-                            Text(bot.name(lang))
-                                .font(PipiTokens.fontHeadline)
-                                .tracking(PipiTokens.trackingHeadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                                .lineLimit(1)
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(bot.name(lang))
+                                    .font(PipiTokens.fontHeadline)
+                                    .tracking(PipiTokens.trackingHeadline)
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                    .lineLimit(1)
 
-                            Spacer(minLength: 4)
+                                stateIndicator(state: state, accent: accent)
+                            }
 
-                            statePill(state: state, accent: accent)
+                            if let latest {
+                                Text(latest.title)
+                                    .font(PipiTokens.fontMicro)
+                                    .foregroundStyle(PipiTokens.textMuted)
+                                    .lineLimit(1)
+                            }
                         }
 
-                        Text(bot.role(lang))
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textSecondary)
-                            .lineSpacing(3)
-                            .lineLimit(2)
-                            .multilineTextAlignment(.leading)
-                            .frame(minHeight: 36, alignment: .topLeading)
+                        Spacer(minLength: 4)
                     }
+
+                    Text(bot.role(lang))
+                        .font(PipiTokens.fontCaption)
+                        .foregroundStyle(PipiTokens.textSecondary)
+                        .lineSpacing(3)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .frame(minHeight: 34, alignment: .topLeading)
                 }
+                .padding(.horizontal, 18)
+                .padding(.top, 18)
+                .padding(.bottom, 14)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
 
-            HStack(spacing: PipiTokens.spacing8) {
-                if let latestSession {
-                    PipiSessionStateDot(
-                        state: latestSession.state,
-                        accent: accent
-                    )
+            Rectangle()
+                .fill(PipiTokens.borderSubtle)
+                .frame(height: 1)
 
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(s.t("最近任务", "Latest task"))
-                            .font(PipiTokens.fontMicro)
-                            .foregroundStyle(PipiTokens.textMuted)
-                        Text(latestSession.title)
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textPrimary)
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Text(store.relativeTimeLabel(for: latestSession.updatedAt))
-                        .font(PipiTokens.fontMicro)
-                        .monospacedDigit()
-                        .foregroundStyle(PipiTokens.textMuted)
-                } else {
-                    Color.clear
-                        .frame(width: 14, height: 14)
-                }
-            }
-            .frame(height: 34, alignment: .top)
-
-            HStack(spacing: PipiTokens.spacing8) {
-                let runtimeBadge = bot.runtimeMode == .local ? nil : bot.runtimeMode.label(lang)
-                let browserBadge: String? = bot.browserConfig.enabled
-                    ? s.t("独立浏览器", "Isolated browser")
-                    : nil
-                let metaParts = [
-                    engineLabel,
-                    runtimeBadge,
-                    browserBadge,
-                    bot.permissionTier.label(lang),
-                    s.t("\(routineCount) 条例行", "\(routineCount) \(routineCount == 1 ? "routine" : "routines")")
-                ].compactMap { $0 }
-
-                Text(metaParts.joined(separator: " · "))
-                    .font(PipiTokens.fontMicro.weight(.regular))
-                    .foregroundStyle(PipiTokens.textMuted)
+            // Quiet Footer Strip
+            HStack(spacing: 8) {
+                Text(engineLabel)
+                    .font(PipiTokens.fontMicro)
+                    .foregroundStyle(PipiTokens.textSecondary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(PipiTokens.bgSurface, in: Capsule())
                     .lineLimit(1)
-                    .truncationMode(.tail)
 
-                Spacer(minLength: 6)
-
-                HStack(spacing: 4) {
+                if routineCount > 0 {
                     Button {
                         selectedDetailBotId = bot.id
                     } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .font(.system(size: 12.5, weight: .regular))
-                            .foregroundStyle(PipiTokens.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(isHovered ? PipiTokens.bgSurfaceHover : Color.clear, in: Circle())
+                        HStack(spacing: 3) {
+                            Image(systemName: "clock")
+                                .font(.system(size: 9.5, weight: .medium))
+                            Text(s.t("\(routineCount) 定时", "\(routineCount) scheduled"))
+                                .font(PipiTokens.fontMicro)
+                        }
+                        .foregroundStyle(PipiTokens.textSecondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(PipiTokens.bgSurface, in: Capsule())
                     }
                     .buttonStyle(.plain)
-                    .help(s.routinesTitle)
-                    .accessibilityLabel(s.routinesTitle)
+                }
 
-                    Menu {
-                        Button {
-                            onOpenBotChat(bot)
-                        } label: {
-                            Label(s.t("开始任务", "Start task"), systemImage: "arrow.up.right")
-                        }
-                        Button {
-                            selectedDetailBotId = bot.id
-                        } label: {
-                            Label(s.routinesTitle, systemImage: "clock.arrow.circlepath")
-                        }
-                        Button {
-                            onEditBot(bot)
-                        } label: {
-                            Label(s.editBotTitle, systemImage: "pencil")
-                        }
-                        Button {
-                            onCreateGroupChat(bot.id)
-                        } label: {
-                            Label(s.t("发起群聊", "Group Chat"), systemImage: "person.2")
-                        }
-                        if store.personas.count > 1 {
-                            Divider()
-                            Button(role: .destructive) {
-                                onDeleteBot(bot)
-                            } label: {
-                                Label(s.delete, systemImage: "trash")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(PipiTokens.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(isHovered ? PipiTokens.bgSurfaceHover : Color.clear, in: Circle())
-                    }
-                    .pipiPlainMenu()
-                    .fixedSize()
-                    .help(s.t("更多操作", "More actions"))
-                    .accessibilityLabel(s.t("更多操作", "More actions"))
+                if bot.runtimeMode == .cloud24x7 {
+                    Text(s.t("24/7 云端", "Cloud"))
+                        .font(PipiTokens.fontMicro)
+                        .foregroundStyle(PipiTokens.stateSuccess)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(PipiTokens.bgSurface, in: Capsule())
+                }
 
-                    PipiActionButton(
-                        s.t("开始任务", "Start task"),
-                        systemImage: "arrow.up.right",
-                        tone: isHovered ? .primary : .secondary,
-                        density: .desktopCompact
-                    ) {
+                Spacer(minLength: 4)
+
+                Menu {
+                    Button {
                         onOpenBotChat(bot)
+                    } label: {
+                        Label(s.t("开始对话", "Start chat"), systemImage: "bubble.left")
                     }
+                    Button {
+                        selectedDetailBotId = bot.id
+                    } label: {
+                        Label(s.routinesTitle, systemImage: "clock.arrow.circlepath")
+                    }
+                    Button {
+                        onEditBot(bot)
+                    } label: {
+                        Label(s.editBotTitle, systemImage: "pencil")
+                    }
+                    Button {
+                        onCreateGroupChat(bot.id)
+                    } label: {
+                        Label(s.t("发起群聊", "Group Chat"), systemImage: "person.2")
+                    }
+                    if store.personas.count > 1 {
+                        Divider()
+                        Button(role: .destructive) {
+                            onDeleteBot(bot)
+                        } label: {
+                            Label(s.delete, systemImage: "trash")
+                        }
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(PipiTokens.textSecondary)
+                        .frame(width: 28, height: 28)
+                        .background(isHovered ? PipiTokens.bgSurfaceHover : Color.clear, in: Circle())
+                }
+                .pipiPlainMenu()
+                .fixedSize()
+                .help(s.t("更多", "More"))
+                .accessibilityLabel(s.t("更多", "More"))
+
+                PipiActionButton(
+                    s.t("对话", "Chat"),
+                    tone: isHovered ? .primary : .secondary,
+                    density: .desktopCompact
+                ) {
+                    onOpenBotChat(bot)
                 }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
         }
-        .padding(PipiTokens.spacing20)
-        .pipiAppleCard(cornerRadius: 16, elevated: true)
-        .scaleEffect(isHovered ? 1.006 : 1.0)
+        .background(PipiTokens.bgElevated)
+        .overlay(
+            RoundedRectangle(cornerRadius: PipiTokens.radiusLG, style: .continuous)
+                .strokeBorder(isHovered ? PipiTokens.borderStrong : PipiTokens.borderSubtle, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusLG, style: .continuous))
+        .shadow(color: PipiTokens.subtleShadow.opacity(isHovered ? 0.9 : 0.45), radius: isHovered ? 8 : 3, y: isHovered ? 3 : 1)
         .animation(PipiMotion.adaptive(PipiMotion.snappy, reduceMotion: reduceMotion), value: isHovered)
         .onHover { hovering in
             hoveredBotId = hovering ? bot.id : (hoveredBotId == bot.id ? nil : hoveredBotId)
         }
     }
 
+    private var createBotPlaceholderCard: some View {
+        Button {
+            onCreateBot()
+        } label: {
+            VStack(spacing: 8) {
+                Image(systemName: "plus")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(isAddCardHovered ? PipiTokens.textPrimary : PipiTokens.textMuted)
+                    .frame(width: 36, height: 36)
+                    .background(isAddCardHovered ? PipiTokens.bgSurfaceHover : PipiTokens.bgSurface, in: Circle())
+
+                Text(s.newBot)
+                    .font(PipiTokens.fontSubheadline.weight(.medium))
+                    .foregroundStyle(isAddCardHovered ? PipiTokens.textPrimary : PipiTokens.textSecondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 168)
+            .background(isAddCardHovered ? PipiTokens.bgSurface.opacity(0.6) : Color.clear)
+            .overlay(
+                RoundedRectangle(cornerRadius: PipiTokens.radiusLG, style: .continuous)
+                    .strokeBorder(
+                        isAddCardHovered ? PipiTokens.borderStrong : PipiTokens.borderSubtle,
+                        style: StrokeStyle(lineWidth: 1, dash: [5, 4])
+                    )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusLG, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { isAddCardHovered = $0 }
+    }
+
     @ViewBuilder
-    private func statePill(state: PipiBotLiveState, accent: Color) -> some View {
+    private func stateIndicator(state: PipiBotLiveState, accent: Color) -> some View {
         switch state {
         case .idle:
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(PipiTokens.textMuted.opacity(0.55))
-                    .frame(width: 5.5, height: 5.5)
-                Text(s.t("待命", "Ready"))
-                    .font(PipiTokens.fontMicro.weight(.regular))
-                    .foregroundStyle(PipiTokens.textMuted)
-            }
-
+            EmptyView()
         case .working:
-            HStack(spacing: 5) {
-                PipiDotIndicator(vitality: .busy, color: accent, size: 5.5)
+            HStack(spacing: 4) {
+                PipiDotIndicator(vitality: .busy, color: accent, size: 5)
                 Text(s.t("运行中", "Running"))
                     .font(PipiTokens.fontMicro)
-                    .foregroundStyle(PipiTokens.textPrimary)
+                    .foregroundStyle(PipiTokens.textSecondary)
             }
-
         case .needsYou:
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Circle()
                     .fill(PipiTokens.stateWarning)
-                    .frame(width: 5.5, height: 5.5)
+                    .frame(width: 5, height: 5)
                 Text(s.needsYouLabel)
                     .font(PipiTokens.fontMicro)
                     .foregroundStyle(PipiTokens.stateWarning)
             }
-
         case .collaborating:
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Circle()
                     .fill(PipiTokens.soulSecondary)
-                    .frame(width: 5.5, height: 5.5)
+                    .frame(width: 5, height: 5)
                 Text(s.t("协作中", "Collab"))
                     .font(PipiTokens.fontMicro)
                     .foregroundStyle(PipiTokens.soulSecondary)
             }
         }
-    }
-
-    private func metadataPill(icon: String, text: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
-            Text(text)
-                .font(PipiTokens.fontMicro)
-                .lineLimit(1)
-        }
-        .foregroundStyle(PipiTokens.textSecondary)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 4)
-        .background(PipiTokens.bgInset, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 
     // MARK: - Helpers
@@ -626,9 +464,7 @@ public struct PipiBotsHubView: View {
         let modelOverride = persona.preferredModelId?.trimmingCharacters(in: .whitespacesAndNewlines)
         switch persona.preferredTarget {
         case .auto:
-            if let modelOverride, !modelOverride.isEmpty {
-                return modelOverride
-            }
+            if let modelOverride, !modelOverride.isEmpty { return modelOverride }
             return s.t("默认模型", "Default")
         case .llm(let pid):
             if let cfg = store.llmProviders.first(where: { $0.id == pid }) {
@@ -651,23 +487,14 @@ public struct PipiBotsHubView: View {
         }.count
         let needsCount = store.personas.filter { liveState(for: $0) == .needsYou }.count
 
-        var parts: [String] = [
-            s.t("\(total) 位智能体", "\(total) \(total == 1 ? "Agent" : "Agents")")
-        ]
-        if activeCount > 0 {
-            parts.append(s.t("\(activeCount) 运行中", "\(activeCount) Running"))
-        }
-        if needsCount > 0 {
-            parts.append(s.t("\(needsCount) 待确认", "\(needsCount) Needs You"))
-        }
-        if activeCount == 0 && needsCount == 0 {
-            parts.append(s.t("全部待命", "All Ready"))
-        }
+        var parts: [String] = [s.t("\(total) 位", "\(total)")]
+        if activeCount > 0 { parts.append(s.t("\(activeCount) 运行中", "\(activeCount) active")) }
+        if needsCount > 0 { parts.append(s.t("\(needsCount) 待确认", "\(needsCount) pending")) }
         return parts.joined(separator: " · ")
     }
 }
 
-// MARK: - Bot Detail & Routines Sheet (Migrated from Right Inspector)
+// MARK: - Bot Detail & Routines Sheet
 
 public struct PipiBotDetailSheet: View {
     @Bindable public var store: PipiAppStore
@@ -709,16 +536,14 @@ public struct PipiBotDetailSheet: View {
     public var body: some View {
         let _ = textScale
         VStack(spacing: 0) {
-            // Header
             HStack(spacing: PipiTokens.spacing12) {
-                PipiBotPersonaGlyph(persona: livePersona, size: 42, isSelected: true)
+                PipiBotPersonaGlyph(persona: livePersona, size: 38, isSelected: true)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(livePersona.name(lang))
                         .font(PipiTokens.fontTitle)
                         .tracking(PipiTokens.trackingTitle)
                         .foregroundStyle(PipiTokens.textPrimary)
-
                     Text(livePersona.role(lang))
                         .font(PipiTokens.fontCaption)
                         .foregroundStyle(PipiTokens.textSecondary)
@@ -752,58 +577,22 @@ public struct PipiBotDetailSheet: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: PipiTokens.spacing20) {
-                    // 1. Permission Tier Quick Picker
-                    VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
-                        Text(s.permissionTierTitle)
-                            .font(PipiTokens.fontMicro)
-                            .foregroundStyle(PipiTokens.textMuted)
-
-                        VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
-                            PipiSegmentedControl(
-                                options: PipiPermissionTier.allCases,
-                                selection: Binding(
-                                    get: { livePersona.permissionTier },
-                                    set: { newTier in
-                                        var updated = livePersona
-                                        updated.permissionTier = newTier
-                                        store.upsertPersona(updated)
-                                    }
-                                )
-                            ) { tier in
-                                tier.label(lang)
-                            }
-
-                            Text(livePersona.permissionTier.description(lang))
-                                .font(PipiTokens.fontCaption)
-                                .foregroundStyle(PipiTokens.textSecondary)
-                        }
-                        .padding(PipiTokens.spacing12)
-                        .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
-                                .stroke(PipiTokens.borderSubtle, lineWidth: 1)
-                        )
-                    }
-
-                    // 2. Routines (Prompt-to-Schedule)
                     VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
                         HStack {
                             Text(s.routinesTitle)
-                                .font(PipiTokens.fontMicro)
-                                .foregroundStyle(PipiTokens.textMuted)
+                                .font(PipiTokens.fontCaption.weight(.semibold))
+                                .foregroundStyle(PipiTokens.textSecondary)
                             Spacer()
-                            PipiGhostIconButton(
-                                systemImage: showAddRoutine ? "minus" : "plus",
-                                size: 24,
-                                iconSize: 11,
-                                cornerRadius: 6,
-                                accessibilityLabel: s.addRoutine
+                            PipiActionButton(
+                                showAddRoutine ? s.cancel : s.addRoutine,
+                                systemImage: showAddRoutine ? "xmark" : "plus",
+                                tone: .secondary,
+                                density: .desktopCompact
                             ) {
                                 withAnimation(PipiMotion.adaptive(PipiMotion.smooth, reduceMotion: reduceMotion)) {
                                     showAddRoutine.toggle()
                                 }
                             }
-                            .help(s.addRoutine)
                         }
 
                         if showAddRoutine {
@@ -817,12 +606,7 @@ public struct PipiBotDetailSheet: View {
                                 .foregroundStyle(PipiTokens.textMuted)
                                 .padding(PipiTokens.spacing12)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(PipiTokens.bgSurface)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
-                                        .stroke(PipiTokens.borderSubtle, lineWidth: 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
+                                .pipiTactileCard(cornerRadius: PipiTokens.radiusMD)
                         } else {
                             ForEach(botRoutines) { routine in
                                 routineRow(routine)
@@ -830,25 +614,12 @@ public struct PipiBotDetailSheet: View {
                         }
                     }
 
-                    // 3. Recent Runs for this Bot
-                    VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
-                        Text(s.activityTitle)
-                            .font(PipiTokens.fontMicro)
-                            .foregroundStyle(PipiTokens.textMuted)
+                    if !botRunRecords.isEmpty {
+                        VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
+                            Text(s.activityTitle)
+                                .font(PipiTokens.fontCaption.weight(.semibold))
+                                .foregroundStyle(PipiTokens.textSecondary)
 
-                        if botRunRecords.isEmpty {
-                            Text(s.activityEmpty)
-                                .font(PipiTokens.fontCaption)
-                                .foregroundStyle(PipiTokens.textMuted)
-                                .padding(PipiTokens.spacing12)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(PipiTokens.bgSurface)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
-                                        .stroke(PipiTokens.borderSubtle, lineWidth: 1)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
-                        } else {
                             ForEach(botRunRecords) { run in
                                 runActivityRow(run)
                             }
@@ -858,7 +629,7 @@ public struct PipiBotDetailSheet: View {
                 .padding(PipiTokens.spacing24)
             }
         }
-        .background(PipiTokens.bgElevated)
+        .background(PipiTokens.bgCanvas)
         .preferredColorScheme(store.themeMode.colorSchemeOverride)
     }
 
@@ -937,11 +708,6 @@ public struct PipiBotDetailSheet: View {
             }
 
             HStack {
-                PipiActionButton(s.cancel, tone: .ghost, density: .desktopCompact) {
-                    withAnimation(PipiMotion.adaptive(PipiMotion.smooth, reduceMotion: reduceMotion)) {
-                        showAddRoutine = false
-                    }
-                }
                 Spacer()
                 PipiActionButton(s.save, systemImage: "checkmark", tone: .primary, density: .desktopCompact) {
                     let cleanTitle = routineTitle.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -970,12 +736,7 @@ public struct PipiBotDetailSheet: View {
             }
         }
         .padding(PipiTokens.spacing12)
-        .background(PipiTokens.bgSurface)
-        .overlay(
-            RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
-                .stroke(PipiTokens.borderStrong, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
+        .pipiTactileCard(cornerRadius: PipiTokens.radiusMD)
     }
 
     private func routineRow(_ routine: PipiBotRoutine) -> some View {
@@ -983,7 +744,7 @@ public struct PipiBotDetailSheet: View {
             HStack(spacing: PipiTokens.spacing8) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(routine.title)
-                        .font(PipiTokens.fontCaption.weight(.semibold))
+                        .font(PipiTokens.fontSubheadline.weight(.medium))
                         .foregroundStyle(PipiTokens.textPrimary)
                         .lineLimit(1)
                     Text(routine.scheduleBadge(lang))
@@ -1002,7 +763,7 @@ public struct PipiBotDetailSheet: View {
 
             if !routine.prompt.isEmpty {
                 Text(routine.prompt)
-                    .font(PipiTokens.fontMicro)
+                    .font(PipiTokens.fontCaption)
                     .foregroundStyle(PipiTokens.textMuted)
                     .lineLimit(2)
             }
@@ -1031,12 +792,7 @@ public struct PipiBotDetailSheet: View {
             }
         }
         .padding(PipiTokens.spacing12)
-        .background(PipiTokens.bgSurface)
-        .overlay(
-            RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
-                .stroke(PipiTokens.borderSubtle, lineWidth: 1)
-        )
-        .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
+        .pipiTactileCard(cornerRadius: PipiTokens.radiusMD)
     }
 
     private func runActivityRow(_ run: PipiRunRecord) -> some View {
@@ -1055,7 +811,7 @@ public struct PipiBotDetailSheet: View {
             HStack(spacing: PipiTokens.spacing8) {
                 Circle()
                     .fill(dotColor)
-                    .frame(width: 7, height: 7)
+                    .frame(width: 6, height: 6)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(run.promptPreview)
@@ -1081,12 +837,7 @@ public struct PipiBotDetailSheet: View {
             }
             .padding(.horizontal, PipiTokens.spacing12)
             .padding(.vertical, PipiTokens.spacing8)
-            .background(PipiTokens.bgSurface)
-            .overlay(
-                RoundedRectangle(cornerRadius: PipiTokens.radiusSM, style: .continuous)
-                    .stroke(PipiTokens.borderSubtle, lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusSM, style: .continuous))
+            .pipiTactileCard(cornerRadius: PipiTokens.radiusSM)
         }
         .buttonStyle(PipiPressButtonStyle(pressedScale: 0.99))
     }

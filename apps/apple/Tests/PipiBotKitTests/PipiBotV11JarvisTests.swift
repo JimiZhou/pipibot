@@ -9,6 +9,41 @@ import Testing
 @Suite("v0.11.0 Jarvis Butler: AES-GCM Vault, Native Tool Loop, Workspace Guardrail, CLI Error Recovery & WeChat Dual-Track")
 struct PipiBotV11JarvisTests {
 
+    @MainActor
+    @Test("Agent tools cannot set or clear a user-selected model, even with prior approval")
+    func agentCannotChangeModel() async {
+        let store = PipiAppStore(autoConnect: false, enableNativeRuntime: false)
+        let bot = store.activePersona
+        let callbacks = store.makeAgentHostCallbacks(conversationId: "test", personaId: bot.id)
+        let directory = FileManager.default.temporaryDirectory
+        func execute(_ name: String, _ arguments: String) async -> PipiAgentToolExecutionResult {
+            await PipiAgentToolbox.execute(
+                toolCall: PipiLLMToolCall(id: "test", name: name, argumentsJSON: arguments),
+                workspaceDirectory: directory.path, llmConfig: nil, deliverablesDirectory: directory,
+                callbacks: callbacks, skipRiskCheck: true
+            )
+        }
+
+        let status = await execute("update_settings", #"{"key":"status"}"#)
+        #expect(!status.isError)
+        let change = await execute("update_settings", #"{"key":"bot_model","value":"gemini-4-neon"}"#)
+        #expect(change.isError)
+        #expect(store.activePersona.preferredModelId == nil)
+
+        store.setPersonaExecutionModel(personaId: bot.id, target: .auto, modelId: "user-model")
+        let reset = await execute("update_settings", #"{"key":"bot_model"}"#)
+        #expect(reset.isError)
+        let count = store.personas.count
+        for tool in ["create_bot", "materialize_blueprint_bot"] {
+            let result = await execute(tool, #"{"name":"Test","role":"Helper","goal":"Test","process_steps":"Test","model_id":"other"}"#)
+            #expect(result.isError)
+        }
+        #expect(store.personas.count == count)
+        let updated = store.materializeBlueprintBot(from: ["name": bot.nameZh, "goal": "Test", "model_id": "other"])
+        #expect(updated.persona.id == bot.id)
+        #expect(updated.persona.preferredModelId == "user-model")
+    }
+
     @Test("Local AES-256-GCM secret vault encrypts on disk with 0600 permissions, blocks tampering, and migrates legacy secrets manually")
     func testLocalEncryptedSecretVault() throws {
         let tmpDir = FileManager.default.temporaryDirectory
@@ -131,7 +166,7 @@ struct PipiBotV11JarvisTests {
             sendMailOrSMS: { _, _, _, _ in PipiMacOmnipotentCommandResult(succeeded: true, summary: "ok") },
             showControlMenu: { "menu" },
             listOrSwitchBot: { _ in "bots" },
-            createBot: { name, _, _ in "created \(name)" },
+            createBot: { name, _ in "created \(name)" },
             switchSessionOrProject: { _, _ in "switched" },
             configureGroupMode: { _, _ in "group" },
             updateSettings: { _, _ in "updated" },

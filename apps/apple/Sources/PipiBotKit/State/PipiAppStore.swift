@@ -4268,6 +4268,7 @@ public final class PipiAppStore {
             9. 真实浏览器 CUA 优先：用户发来 X/Twitter 链接、长帖/文章、动态网页、仪表盘或要求打开网页交互查信息时，**优先调用 `browser_browse(url, goal)`**（独立多模态浏览器子代理，自带真实 Chromium/WebKit 渲染、滚屏、点击展开与视觉截屏读图）或 `browser_open` + `browser_act`；不要用纯 HTTP `fetch_webpage` 硬拉动态 SPA 导致内容缺失。
             10. 用户提到本地目录或项目（如“桌面上的 Projects/FSD”）：立刻调用 list_directory + read_file 亲自查看源码和 README，直接给出结论，不要把命令贴给用户自己跑。
             11. 用户要语音/图片/截图/文件/管家操作：直接调用对应原生工具真实交付或落地生效；遇到工具或外部 CLI 报错，自主换方案兜底并验证成功后再交付最终结果，不要把原始 stderr 堆栈甩给用户。
+            12. 模型由用户手动选择。不得通过工具、命令、修改配置或切换助手来替用户换模型。讨论模型时不要声称已切换或已接入未经验证的模型。
             当前默认工作区：\(workspaceDirectory)
             """
         )
@@ -9985,7 +9986,7 @@ public final class PipiAppStore {
         _ = messageId
     }
 
-    private func makeAgentHostCallbacks(conversationId: String, personaId: String) -> PipiAgentHostCallbacks {
+    func makeAgentHostCallbacks(conversationId: String, personaId: String) -> PipiAgentHostCallbacks {
         PipiAgentHostCallbacks(
             captureScreenshot: { [weak self] in
                 guard let self else { return PipiMacOmnipotentCommandResult(succeeded: false, summary: "服务未就绪") }
@@ -10178,7 +10179,7 @@ public final class PipiAppStore {
                     }.joined(separator: "\n")
                 }
             },
-            createBot: { [weak self] name, role, modelId in
+            createBot: { [weak self] name, role in
                 await MainActor.run {
                     guard let self else { return "" }
                     let tpl = PipiBotPersonaTemplate.catalog.last!
@@ -10186,8 +10187,7 @@ public final class PipiAppStore {
                         customName: name,
                         customPrompt: nil,
                         permissionTier: .ask,
-                        preferredTarget: .auto,
-                        preferredModelId: modelId
+                        preferredTarget: .auto
                     )
                     created.roleZh = role
                     created.roleEn = role
@@ -10265,14 +10265,6 @@ public final class PipiAppStore {
                         self.wechatILinkManager.typingIndicatorEnabled = next
                         self.saveResidentState()
                         return "✅ 微信正在输入状态已\(next ? "开启" : "关闭")。"
-                    case "bot_model":
-                        if let idx = self.personas.firstIndex(where: { $0.id == personaId }) {
-                            let v = value?.trimmingCharacters(in: .whitespacesAndNewlines)
-                            self.personas[idx].preferredModelId = (v == nil || v == "default" || v == "默认") ? nil : v
-                            self.saveResidentState()
-                            return "✅ 已更新当前 Bot 模型为：\(self.activeEngineDisplayLabel(for: self.personas[idx]))"
-                        }
-                        return "未找到当前 Bot。"
                     default:
                         return """
                         ⚙️ 当前管家配置（v\(self.appDisplayVersion)）：

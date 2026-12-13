@@ -47,7 +47,6 @@ extension PipiAppStore {
         let escalations = splitSemi("escalation_rules")
         let feedbacks = splitSemi("feedback_sources")
         let entityIds = splitSemi("entity_ids")
-        let modelId = args["model_id"]?.trimmingCharacters(in: .whitespacesAndNewlines).nilIfEmpty
 
         let blueprint = PipiBotAutomationBlueprint(
             goal: goal,
@@ -64,7 +63,6 @@ extension PipiAppStore {
             var updated = personas[idx]
             updated.roleZh = role
             updated.roleEn = role
-            if let modelId { updated.preferredModelId = modelId }
             var nextBp = blueprint
             nextBp.blueprintVersion = (updated.automationBlueprint?.blueprintVersion ?? 0) + 1
             updated.automationBlueprint = nextBp
@@ -76,8 +74,7 @@ extension PipiAppStore {
                 customName: name,
                 customPrompt: "You are \(name), a goal-driven full-stack worker inside PiPiBot. Follow your Automation Blueprint strictly, verify your work before finishing, and log cross-source entity states.",
                 permissionTier: .autoEdit,
-                preferredTarget: .auto,
-                preferredModelId: modelId
+                preferredTarget: .auto
             )
             created.roleZh = role
             created.roleEn = role

@@ -177,7 +177,7 @@ final class PipiDiagramAndOrchestratorTests: XCTestCase {
             sendMailOrSMS: { _, _, _, _ in PipiMacOmnipotentCommandResult(succeeded: false, summary: "") },
             showControlMenu: { "" },
             listOrSwitchBot: { _ in "" },
-            createBot: { _, _, _ in "" },
+            createBot: { _, _ in "" },
             switchSessionOrProject: { _, _ in "" },
             configureGroupMode: { _, _ in "" },
             updateSettings: { _, _ in "" },

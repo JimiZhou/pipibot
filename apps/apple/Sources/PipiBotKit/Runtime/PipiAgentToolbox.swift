@@ -615,7 +615,7 @@ public struct PipiAgentHostCallbacks: Sendable {
     public var sendMailOrSMS: @Sendable (_ channel: String, _ recipient: String, _ subject: String, _ body: String) async -> PipiMacOmnipotentCommandResult
     public var showControlMenu: @Sendable () async -> String
     public var listOrSwitchBot: @Sendable (_ targetQuery: String?) async -> String
-    public var createBot: @Sendable (_ name: String, _ role: String, _ modelId: String?) async -> String
+    public var createBot: @Sendable (_ name: String, _ role: String) async -> String
     public var switchSessionOrProject: @Sendable (_ kind: String, _ query: String?) async -> String
     public var configureGroupMode: @Sendable (_ enable: Bool, _ memberQuery: String?) async -> String
     public var updateSettings: @Sendable (_ settingKey: String, _ value: String?) async -> String
@@ -641,7 +641,7 @@ public struct PipiAgentHostCallbacks: Sendable {
         sendMailOrSMS: @escaping @Sendable (String, String, String, String) async -> PipiMacOmnipotentCommandResult,
         showControlMenu: @escaping @Sendable () async -> String,
         listOrSwitchBot: @escaping @Sendable (String?) async -> String,
-        createBot: @escaping @Sendable (String, String, String?) async -> String,
+        createBot: @escaping @Sendable (String, String) async -> String,
         switchSessionOrProject: @escaping @Sendable (String, String?) async -> String,
         configureGroupMode: @escaping @Sendable (Bool, String?) async -> String,
         updateSettings: @escaping @Sendable (String, String?) async -> String,
@@ -937,11 +937,10 @@ public enum PipiAgentToolbox {
         ),
         PipiAgentToolDefinition(
             name: "create_bot",
-            description: "Create a new Bot persona right away and optionally assign a model.",
+            description: "Create a new Bot that inherits the user’s default model.",
             parameters: [
                 PipiAgentToolParam(name: "name", description: "New Bot name", required: true),
-                PipiAgentToolParam(name: "role", description: "Short role/responsibility description", required: true),
-                PipiAgentToolParam(name: "model_id", description: "Optional specific model ID; omit to inherit default model", required: false)
+                PipiAgentToolParam(name: "role", description: "Short role/responsibility description", required: true)
             ]
         ),
         PipiAgentToolDefinition(
@@ -962,10 +961,10 @@ public enum PipiAgentToolbox {
         ),
         PipiAgentToolDefinition(
             name: "update_settings",
-            description: "Inspect or toggle PiPiBot settings (proactive_cli, llm_judge, typing, memory, auto_update, bot_model).",
+            description: "Inspect settings or toggle proactive_cli, llm_judge or typing. Only the user can change models.",
             parameters: [
                 PipiAgentToolParam(name: "key", description: "Setting key or 'status' to view current settings", required: true),
-                PipiAgentToolParam(name: "value", description: "Optional value (e.g. model ID or on/off)", required: false)
+                PipiAgentToolParam(name: "value", description: "Optional on/off value", required: false)
             ]
         ),
         PipiAgentToolDefinition(
@@ -987,8 +986,7 @@ public enum PipiAgentToolbox {
                 PipiAgentToolParam(name: "feedback_sources", description: "Optional semicolon-separated feedback sources for self-improvement", required: false),
                 PipiAgentToolParam(name: "entity_ids", description: "Optional semicolon-separated cross-source entity ID names (e.g. 'order_id; customer_email')", required: false),
                 PipiAgentToolParam(name: "trigger_kind", description: "Optional Routine trigger: schedule, webhook, file_or_git_watch, channel_message, or host_health", required: false),
-                PipiAgentToolParam(name: "trigger_value", description: "Optional trigger detail (cron expr, watch path, keyword, or metric)", required: false),
-                PipiAgentToolParam(name: "model_id", description: "Optional dedicated model ID; omit to inherit default model", required: false)
+                PipiAgentToolParam(name: "trigger_value", description: "Optional trigger detail (cron expr, watch path, keyword, or metric)", required: false)
             ]
         ),
         PipiAgentToolDefinition(
@@ -1455,11 +1453,14 @@ public enum PipiAgentToolbox {
         case "list_or_switch_bot":
             return PipiAgentToolExecutionResult(output: await callbacks.listOrSwitchBot(toolCall.string("target")))
 
+        case "create_bot" where toolCall.string("model_id") != nil,
+             "materialize_blueprint_bot" where toolCall.string("model_id") != nil:
+            return PipiAgentToolExecutionResult(output: "模型只能由用户手动设置。请省略 model_id。", isError: true)
+
         case "create_bot":
             let name = toolCall.string("name") ?? "新助手"
             let role = toolCall.string("role") ?? "智能助手"
-            let modelId = toolCall.string("model_id")
-            return PipiAgentToolExecutionResult(output: await callbacks.createBot(name, role, modelId))
+            return PipiAgentToolExecutionResult(output: await callbacks.createBot(name, role))
 
         case "switch_session_or_project":
             let kind = (toolCall.string("kind") ?? "session").lowercased()
@@ -1470,7 +1471,10 @@ public enum PipiAgentToolbox {
             return PipiAgentToolExecutionResult(output: await callbacks.configureGroupMode(enable, toolCall.string("members")))
 
         case "update_settings":
-            let key = toolCall.string("key") ?? "status"
+            let key = toolCall.string("key")?.lowercased() ?? "status"
+            guard ["status", "proactive_cli", "llm_judge", "typing"].contains(key) else {
+                return PipiAgentToolExecutionResult(output: "不支持此设置。模型只能由用户手动更改。", isError: true)
+            }
             return PipiAgentToolExecutionResult(output: await callbacks.updateSettings(key, toolCall.string("value")))
 
         case "check_updates":
@@ -1480,7 +1484,7 @@ public enum PipiAgentToolbox {
             var payload: [String: String] = [:]
             for key in ["name", "role", "goal", "process_steps", "source_of_truth_rules",
                         "verification_criteria", "escalation_rules", "feedback_sources",
-                        "entity_ids", "trigger_kind", "trigger_value", "model_id"] {
+                        "entity_ids", "trigger_kind", "trigger_value"] {
                 if let val = toolCall.string(key) {
                     payload[key] = val
                 }

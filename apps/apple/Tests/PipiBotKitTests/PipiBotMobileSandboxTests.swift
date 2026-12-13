@@ -140,7 +140,7 @@ struct PipiBotMobileSandboxTests {
             sendMailOrSMS: { _, _, _, _ in stubResult },
             showControlMenu: { "stub" },
             listOrSwitchBot: { _ in "stub" },
-            createBot: { _, _, _ in "stub" },
+            createBot: { _, _ in "stub" },
             switchSessionOrProject: { _, _ in "stub" },
             configureGroupMode: { _, _ in "stub" },
             updateSettings: { _, _ in "stub" },

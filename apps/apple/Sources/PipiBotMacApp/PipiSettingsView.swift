@@ -147,6 +147,25 @@ public struct PipiSettingsView: View {
     private var s: PipiStrings { store.strings }
     private var lang: PipiResolvedLanguage { store.resolvedLanguage }
 
+    private var visibleTabs: [PipiSettingsTab] {
+        store.isDeveloperModeEnabled
+            ? PipiSettingsTab.allCases
+            : [.general, .aiEngine, .remoteAccess, .memoryPrivacy]
+    }
+
+    private func displayTitle(for tab: PipiSettingsTab) -> String {
+        if store.isDeveloperModeEnabled {
+            return tab.title(s)
+        }
+        switch tab {
+        case .general: return s.t("通用与外观", "General & Appearance")
+        case .aiEngine: return s.t("AI 账号", "AI Account")
+        case .remoteAccess: return s.t("设备与连接", "Devices & Connections")
+        case .memoryPrivacy: return s.t("安全与记忆", "Safety & Memory")
+        default: return tab.title(s)
+        }
+    }
+
     public var body: some View {
         let _ = textScale
         HStack(spacing: 0) {
@@ -162,7 +181,7 @@ public struct PipiSettingsView: View {
                 .padding(.top, PipiTokens.spacing20)
                 .padding(.bottom, PipiTokens.spacing12)
 
-                ForEach(PipiSettingsTab.allCases) { tab in
+                ForEach(visibleTabs) { tab in
                     let isSelected = selectedTab == tab
                     Button {
                         selectedTab = tab
@@ -172,19 +191,19 @@ public struct PipiSettingsView: View {
                                 .font(.system(size: 13, weight: .medium))
                                 .foregroundStyle(isSelected ? PipiTokens.textPrimary : PipiTokens.textSecondary)
                                 .frame(width: 18)
-                            Text(tab.title(s))
-                                .font(PipiTokens.fontSubheadline.weight(isSelected ? .semibold : .regular))
+                            Text(displayTitle(for: tab))
+                                .font(PipiTokens.fontSubheadline.weight(isSelected ? .medium : .regular))
                                 .foregroundStyle(isSelected ? PipiTokens.textPrimary : PipiTokens.textSecondary)
                             Spacer()
                         }
                         .padding(.horizontal, PipiTokens.spacing8)
                         .frame(height: 36)
                         .background(
-                            RoundedRectangle(cornerRadius: PipiTokens.radiusSM, style: .continuous)
+                            RoundedRectangle(cornerRadius: PipiTokens.radiusItem, style: .continuous)
                                 .fill(isSelected ? PipiTokens.bgElevated : Color.clear)
                         )
                         .overlay(
-                            RoundedRectangle(cornerRadius: PipiTokens.radiusSM, style: .continuous)
+                            RoundedRectangle(cornerRadius: PipiTokens.radiusItem, style: .continuous)
                                 .strokeBorder(isSelected ? PipiTokens.borderSubtle : Color.clear, lineWidth: 1)
                         )
                         .shadow(color: isSelected ? PipiTokens.subtleShadow.opacity(0.65) : Color.clear, radius: 2, y: 1)
@@ -195,6 +214,30 @@ public struct PipiSettingsView: View {
                 }
 
                 Spacer()
+
+                HStack(spacing: PipiTokens.spacing8) {
+                    Image(systemName: "wrench.and.screwdriver")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(PipiTokens.textMuted)
+                    Text(s.t("开发者模式", "Developer Mode"))
+                        .font(PipiTokens.fontCaption)
+                        .foregroundStyle(PipiTokens.textSecondary)
+                    Spacer(minLength: 4)
+                    Toggle("", isOn: Binding(
+                        get: { store.isDeveloperModeEnabled },
+                        set: { enabled in
+                            store.setDeveloperModeEnabled(enabled)
+                            if !enabled && !visibleTabs.contains(selectedTab) {
+                                selectedTab = .general
+                            }
+                        }
+                    ))
+                    .labelsHidden()
+                    .toggleStyle(.switch)
+                    .controlSize(.mini)
+                }
+                .padding(.horizontal, PipiTokens.spacing8)
+                .padding(.vertical, 6)
 
                 Button {
                     showAboutSheet = true
@@ -237,7 +280,7 @@ public struct PipiSettingsView: View {
             // Pure White (#FFFFFF) / Obsidian (#0F1012) Content Plane
             VStack(spacing: 0) {
                 HStack {
-                    Text(selectedTab.title(s))
+                    Text(displayTitle(for: selectedTab))
                         .font(PipiTokens.fontTitle)
                         .tracking(PipiTokens.trackingTitle)
                         .foregroundStyle(PipiTokens.textPrimary)

@@ -366,6 +366,12 @@ public final class PipiAppStore {
     public var uiZoomScale: Double = 1.0
     public var showZoomHUD: Bool = false
     public var replyMode: PipiReplyMode = .auto
+    public var isDeveloperModeEnabled: Bool = UserDefaults.standard.bool(forKey: "pipibot.developerModeEnabled")
+
+    public func setDeveloperModeEnabled(_ enabled: Bool) {
+        isDeveloperModeEnabled = enabled
+        UserDefaults.standard.set(enabled, forKey: "pipibot.developerModeEnabled")
+    }
 
     public static let minZoomScale: Double = 0.80
     public static let maxZoomScale: Double = 1.40
@@ -2623,9 +2629,17 @@ public final class PipiAppStore {
                 let attachments: [PipiChatAttachment] = toolRes.artifacts.map { art in
                     PipiChatAttachment(id: art.id, name: art.fileName, path: art.filePath, sizeBytes: Int(art.byteSize))
                 }
-                let replyText = toolRes.isError
-                    ? "😅 刚执行的时候遇到点小状况：\n\(toolRes.output)"
-                    : "✅ 已经按你的确认执行完毕啦！\n\n\(toolRes.output)"
+                let lastUserQuestion = self.conversations
+                    .first(where: { $0.id == sessionId })?
+                    .messages
+                    .last(where: { $0.role == .user })?
+                    .content ?? ""
+                let replyText = await summarizeApprovedToolOutput(
+                    userQuestion: lastUserQuestion,
+                    toolName: pendingTool.toolCall.name,
+                    toolResult: toolRes,
+                    llmConfig: effectiveLLM
+                )
                 let replyIso = ISO8601DateFormatter().string(from: Date())
                 if let idx = self.conversations.firstIndex(where: { $0.id == sessionId }) {
                     self.conversations[idx].messages.append(PipiChatMessage(
@@ -2642,6 +2656,50 @@ public final class PipiAppStore {
                 self.saveResidentState()
             }
         }
+
+        func summarizeApprovedToolOutput(
+            userQuestion: String,
+            toolName: String,
+            toolResult: PipiAgentToolExecutionResult,
+            llmConfig: PipiLLMProviderConfig?
+        ) async -> String {
+        let rawTrimmed = toolResult.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clippedRaw = String(rawTrimmed.prefix(4000))
+        if let cfg = llmConfig, !cfg.apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let system = """
+            你是 PiPiBot。用户刚批准执行了工具 `\(toolName)`。
+            请直接用 1~3 句简洁、自然的中文（若用户用英文则用英文）回答用户的原始问题，给出明确结论和最关键的 1~2 项事实即可。
+            严禁原样粘贴大段命令行 stdout、进程表或日志堆栈；若执行失败，用人话说清原因和下一步建议。
+            """
+            let prompt = """
+            用户原始问题：\(userQuestion.isEmpty ? "（无）" : userQuestion)
+            工具执行状态：\(toolResult.isError ? "失败" : "成功")
+            工具输出（节选）：
+            \(clippedRaw.isEmpty ? "（无输出）" : clippedRaw)
+            """
+            if let summarized = try? await PipiInferenceEngine.invokeLLM(
+                config: cfg,
+                systemPrompt: system,
+                history: [PipiChatMessage(role: .user, content: prompt)],
+                maxTokens: 320,
+                onDelta: nil
+            ) {
+                let clean = summarized.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !clean.isEmpty {
+                    return clean
+                }
+            }
+        }
+        let shortPreview = String(rawTrimmed.prefix(360))
+        if toolResult.isError {
+            return shortPreview.isEmpty
+                ? "执行时遇到一点问题，但没有返回具体错误信息。"
+                : "执行遇到问题：\(shortPreview)\(rawTrimmed.count > 360 ? "…" : "")"
+        }
+        return shortPreview.isEmpty
+            ? "已按你的确认执行完成。"
+            : "已执行完成，关键结果：\n\(shortPreview)\(rawTrimmed.count > 360 ? "…" : "")"
+    }
 
         if approved, let pendingPrompt = approval.pendingPrompt, !pendingPrompt.isEmpty {
             let personaId = conversations[cIdx].personaId

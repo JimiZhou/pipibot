@@ -313,10 +313,13 @@ public enum PipiJarvisToolRiskEvaluator {
                 )
             }
 
-            // High-risk operations requiring confirmation even inside workspace
+            // High-risk operations requiring confirmation even inside workspace (read-only `launchctl list`/`print` excluded)
             let needsConfirmPatterns = [
                 "sudo ", "rm -rf", "rm -fr", "git push", "git reset --hard", "git clean -f",
-                "npm publish", "gh release", "launchctl ", "defaults write", "killall ", "shutdown", "reboot",
+                "npm publish", "gh release",
+                "launchctl load", "launchctl unload", "launchctl bootstrap", "launchctl bootout",
+                "launchctl kickstart", "launchctl kill", "launchctl remove", "launchctl enable", "launchctl disable",
+                "defaults write", "killall ", "shutdown", "reboot",
                 "chmod -r 777", "chown -r"
             ]
             if needsConfirmPatterns.contains(where: { lower.contains($0) }) {

@@ -9,38 +9,38 @@
    TIER 1: FOUNDATIONS (Primitive Palette & Metrics)
    -------------------------------------------------------------------------- */
 :root {
-  /* Apple Space Black Dark 12-Step Foundation (Precision Anodized Depth, Parity with macOS/iOS) */
-  --pipi-f-obsidian-01: #090a0c;
-  --pipi-f-obsidian-02: #0c0d10;
-  --pipi-f-obsidian-03: #111215;
-  --pipi-f-obsidian-04: #191a1f;
-  --pipi-f-obsidian-05: #23252c;
-  --pipi-f-obsidian-06: #2e3038;
-  --pipi-f-obsidian-07: #3d404a;
-  --pipi-f-obsidian-08: #535661;
-  --pipi-f-obsidian-09: #6e6e73;
-  --pipi-f-obsidian-10: #a1a1a6;
-  --pipi-f-obsidian-11: #d1d1d6;
-  --pipi-f-obsidian-12: #f5f5f7;
+  /* Zero-Chroma Neutral Charcoal Dark 12-Step Foundation (#181818 Sidebar / #1F1F1F Canvas / #282828 Card) */
+  --pipi-f-obsidian-01: #141414;
+  --pipi-f-obsidian-02: #181818;
+  --pipi-f-obsidian-03: #1f1f1f;
+  --pipi-f-obsidian-04: #282828;
+  --pipi-f-obsidian-05: #303030;
+  --pipi-f-obsidian-06: #3a3a3a;
+  --pipi-f-obsidian-07: #4a4a4a;
+  --pipi-f-obsidian-08: #666666;
+  --pipi-f-obsidian-09: #737373;
+  --pipi-f-obsidian-10: #a3a3a3;
+  --pipi-f-obsidian-11: #d4d4d4;
+  --pipi-f-obsidian-12: #e8e8e8;
 
-  /* Apple Native Swiss Neutral Light 12-Step Foundation (#F5F5F7 Tray + #FFFFFF Luminous Sheet) */
+  /* Paper-Ink Neutral Light 12-Step Foundation (#F2F2F2 Sidebar / #FFFFFF Canvas / #F1F1F1 Soft Surface) */
   --pipi-f-vellum-01: #ffffff;
-  --pipi-f-vellum-02: #f5f5f7;
+  --pipi-f-vellum-02: #f2f2f2;
   --pipi-f-vellum-03: #ffffff;
-  --pipi-f-vellum-04: #f5f5f7;
-  --pipi-f-vellum-05: #ebebf0;
-  --pipi-f-vellum-06: #e5e5ea;
-  --pipi-f-vellum-07: #d1d1d6;
-  --pipi-f-vellum-08: #aeaeb2;
-  --pipi-f-vellum-09: #86868b;
-  --pipi-f-vellum-10: #515154;
-  --pipi-f-vellum-11: #333336;
-  --pipi-f-vellum-12: #1d1d1f;
+  --pipi-f-vellum-04: #f1f1f1;
+  --pipi-f-vellum-05: #e8e8e8;
+  --pipi-f-vellum-06: #e2e2e2;
+  --pipi-f-vellum-07: #d4d4d4;
+  --pipi-f-vellum-08: #a3a3a3;
+  --pipi-f-vellum-09: #8c8c8c;
+  --pipi-f-vellum-10: #6b6b6b;
+  --pipi-f-vellum-11: #393939;
+  --pipi-f-vellum-12: #141414;
 
   /* Monochrome Primary Control + Restrained Semantic Chromatics (Light >= 4.5:1) */
-  --pipi-f-iris-400: #f5f5f7;
-  --pipi-f-iris-500: #e5e5ea;
-  --pipi-f-iris-600: #1d1d1f;
+  --pipi-f-iris-400: #e8e8e8;
+  --pipi-f-iris-500: #d4d4d4;
+  --pipi-f-iris-600: #141414;
   --pipi-f-cyan-400: #38bdf8;
   --pipi-f-cyan-700: #0284c7;
   --pipi-f-emerald-400: #10b981;
@@ -85,13 +85,14 @@
   --pipi-t-12: var(--pipi-f-obsidian-12);
 
   /* Tier 3: Surface & Canvas Hierarchy */
-  --pipi-bg-canvas: var(--pipi-t-02);
-  --pipi-bg-elevated: var(--pipi-t-03);
+  --pipi-bg-sidebar: var(--pipi-t-02);
+  --pipi-bg-canvas: var(--pipi-t-03);
+  --pipi-bg-elevated: var(--pipi-t-04);
   --pipi-bg-surface: var(--pipi-t-04);
   --pipi-bg-surface-hover: var(--pipi-t-05);
   --pipi-bg-inset: var(--pipi-t-01);
-  --pipi-bg-glass: rgba(25, 30, 40, 0.76);
-  --pipi-bg-glass-strong: rgba(20, 24, 32, 0.90);
+  --pipi-bg-glass: rgba(31, 31, 31, 0.84);
+  --pipi-bg-glass-strong: rgba(24, 24, 24, 0.94);
 
   /* Tier 3: Typography & Foreground */
   --pipi-text-primary: var(--pipi-t-12);
@@ -100,7 +101,7 @@
   --pipi-text-inverse: var(--pipi-t-02);
 
   /* Tier 3: Hairlines & Borders */
-  --pipi-border-subtle: rgba(255, 255, 255, 0.08);
+  --pipi-border-subtle: rgba(255, 255, 255, 0.10);
   --pipi-border-strong: rgba(255, 255, 255, 0.16);
   --pipi-border-focus: rgba(255, 255, 255, 0.28);
 
@@ -121,10 +122,12 @@
   --pipi-island-border: rgba(255, 255, 255, 0.14);
   --pipi-device-bezel: var(--pipi-t-06);
 
-  /* Tier 3: Shadows (Floating Overlays Only) */
-  --pipi-shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.28);
-  --pipi-shadow-md: 0 8px 24px rgba(0, 0, 0, 0.36);
-  --pipi-shadow-lg: 0 18px 44px rgba(0, 0, 0, 0.50);
+  /* Tier 3: Tactile Control, Artifact Card & Floating Overlay Elevations */
+  --pipi-elevation-control: 0 1px 3px rgba(0, 0, 0, 0.24);
+  --pipi-elevation-artifact: 0 0 0 1px var(--pipi-border-subtle), 0 2px 6px rgba(0, 0, 0, 0.28);
+  --pipi-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.26);
+  --pipi-shadow-md: 0 12px 32px -16px rgba(0, 0, 0, 0.44), 0 1px 2px rgba(0, 0, 0, 0.16);
+  --pipi-shadow-lg: 0 24px 72px -28px rgba(0, 0, 0, 0.62);
   --pipi-shadow-cue: 0 14px 36px rgba(0, 0, 0, 0.48);
 
   /* Tier 3: Semantic Status */
@@ -166,9 +169,10 @@
   --pipi-t-12: var(--pipi-f-vellum-12);
 
   /* Tier 3: Surface & Canvas Hierarchy */
+  --pipi-bg-sidebar: var(--pipi-t-02);
   --pipi-bg-canvas: var(--pipi-t-01);
   --pipi-bg-elevated: var(--pipi-t-01);
-  --pipi-bg-surface: var(--pipi-t-03);
+  --pipi-bg-surface: var(--pipi-t-04);
   --pipi-bg-surface-hover: var(--pipi-t-05);
   --pipi-bg-inset: var(--pipi-t-04);
   --pipi-bg-glass: rgba(255, 255, 255, 0.90);
@@ -202,11 +206,13 @@
   --pipi-island-border: rgba(255, 255, 255, 0.16);
   --pipi-device-bezel: var(--pipi-t-11);
 
-  /* Tier 3: Shadows (Floating Overlays Only) */
-  --pipi-shadow-sm: 0 1px 4px rgba(23, 23, 23, 0.05);
-  --pipi-shadow-md: 0 8px 24px rgba(23, 23, 23, 0.08);
-  --pipi-shadow-lg: 0 18px 44px rgba(23, 23, 23, 0.11);
-  --pipi-shadow-cue: 0 14px 36px rgba(23, 23, 23, 0.12);
+  /* Tier 3: Tactile Control, Artifact Card & Floating Overlay Elevations */
+  --pipi-elevation-control: 0 1px 3px rgba(0, 0, 0, 0.10);
+  --pipi-elevation-artifact: 0 0 0 1px var(--pipi-border-subtle), 0 2px 6px rgba(0, 0, 0, 0.08);
+  --pipi-shadow-sm: 0 1px 3px rgba(20, 20, 20, 0.06);
+  --pipi-shadow-md: 0 12px 32px -16px rgba(20, 20, 20, 0.16), 0 1px 2px rgba(20, 20, 20, 0.05);
+  --pipi-shadow-lg: 0 24px 72px -28px rgba(20, 20, 20, 0.24);
+  --pipi-shadow-cue: 0 14px 36px rgba(20, 20, 20, 0.12);
 
   /* Tier 3: Semantic Status (>= 4.5:1 on Warm Vellum) */
   --pipi-status-ok: var(--pipi-f-emerald-700);
@@ -244,9 +250,15 @@
   --pipi-group-cue: var(--pipi-f-amber-400);
   --pipi-group-evolve: var(--pipi-f-orchid-400);
 
-  /* Typography Families */
-  --pipi-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Geist", "Inter", "PingFang SC", system-ui, sans-serif;
-  --pipi-font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, monospace;
+  /* Typography Families (Geist Latin/Numerals + Noto Sans SC / PingFang SC) */
+  --pipi-font-cjk: "Noto Sans SC Variable", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei";
+  --pipi-font-sans: "Geist Variable", "Geist", var(--pipi-font-cjk), -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  --pipi-font-mono: "Geist Mono Variable", "Geist Mono", "SF Mono", ui-monospace, Menlo, Monaco, Consolas, var(--pipi-font-cjk), monospace;
+  --pipi-tracking-display: -0.05em;
+  --pipi-tracking-title: -0.035em;
+  --pipi-tracking-body: -0.01em;
+  --pipi-leading-display: 1.04;
+  --pipi-leading-title: 1.12;
 
   /* Type Scale */
   --pipi-text-2xs: 0.6875rem; /* 11px */
@@ -271,14 +283,29 @@
   --pipi-space-12: 48px;
   --pipi-space-16: 64px;
 
-  /* Crisp Desktop/Mobile Radii */
+  /* Concentric Radius Scale (outer = inner + inset + 1px) */
+  --pipi-radius-chip: 4px;
+  --pipi-radius-badge: 6px;
   --pipi-radius-xs: 6px;
+  --pipi-radius-item: 8px;
   --pipi-radius-sm: 8px;
+  --pipi-radius-control: 10px;
   --pipi-radius-md: 10px;
+  --pipi-radius-popover: 12px;
+  --pipi-radius-action-card: 14px;
   --pipi-radius-lg: 14px;
-  --pipi-radius-xl: 20px;
-  --pipi-radius-2xl: 28px;
+  --pipi-radius-card: 16px;
+  --pipi-radius-xl: 16px;
+  --pipi-radius-dialog: 22px;
+  --pipi-radius-composer: 24px;
+  --pipi-radius-bento: 24px;
+  --pipi-radius-2xl: 24px;
   --pipi-radius-pill: 9999px;
+
+  /* Conversation Reading & Step Timeline Geometry */
+  --pipi-chat-max-width: 768px;
+  --pipi-chat-status-col: 18px;
+  --pipi-chat-status-gap: 6px;
 
   /* Glassmorphism Blur */
   --pipi-glass-blur: blur(20px) saturate(180%);
@@ -312,6 +339,16 @@
   --pipi-popover-height: 640px;
   --pipi-cue-max-width: 560px;
   --pipi-cue-height: 48px;
+}
+
+:root:lang(zh),
+:root:lang(zh-CN),
+:root:lang(zh-Hans) {
+  --pipi-tracking-display: -0.02em;
+  --pipi-tracking-title: -0.015em;
+  --pipi-tracking-body: 0;
+  --pipi-leading-display: 1.12;
+  --pipi-leading-title: 1.2;
 }
 
 /* --- Dots Vitality Pulse Animations --- */

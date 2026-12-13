@@ -1212,20 +1212,8 @@ public struct PipiWorkspaceView: View {
                 }
                 .padding(.bottom, 8)
 
-                // 3 Calm Board-First Destinations (Device Nodes & Pairing live in Host popover / Settings)
-                let missionBadge = store.worktreeSessions.filter { $0.status == .readyForReview }.count
-                    + store.blueprintEvolutionProposals.filter { $0.status == .pending }.count
-                sidebarNavRow(
-                    icon: "rectangle.3.group",
-                    title: s.t("任务板", "Board"),
-                    isSelected: destination == .missionBoard,
-                    badgeCount: missionBadge,
-                    showPulseDot: !store.activeGroupLanes.isEmpty || !store.activeRuns.isEmpty
-                ) {
-                    missionBoardFocusNeedsYou = false
-                    destination = .missionBoard
-                }
-
+                // Standard Mode: keep sidebar ultra-calm (New Task + Needs You + Tasks + bottom Devices/Settings).
+                // Developer Mode: reveal Board, Bots/3D Space, and Knowledge Hub.
                 if store.totalNeedsYouCount > 0 {
                     sidebarNavRow(
                         icon: "bell",
@@ -1238,22 +1226,37 @@ public struct PipiWorkspaceView: View {
                     }
                 }
 
-                sidebarNavRow(
-                    icon: "cpu",
-                    title: s.botHome,
-                    isSelected: destination == .home,
-                    showPulseDot: !store.collaboratingBotIds.isEmpty
-                ) {
-                    destination = .home
-                }
+                if store.isDeveloperModeEnabled {
+                    let missionBadge = store.worktreeSessions.filter { $0.status == .readyForReview }.count
+                        + store.blueprintEvolutionProposals.filter { $0.status == .pending }.count
+                    sidebarNavRow(
+                        icon: "rectangle.3.group",
+                        title: s.t("任务板", "Board"),
+                        isSelected: destination == .missionBoard,
+                        badgeCount: missionBadge,
+                        showPulseDot: !store.activeGroupLanes.isEmpty || !store.activeRuns.isEmpty
+                    ) {
+                        missionBoardFocusNeedsYou = false
+                        destination = .missionBoard
+                    }
 
-                sidebarNavRow(
-                    icon: "books.vertical",
-                    title: s.knowledgeHubTitle,
-                    isSelected: destination == .knowledge,
-                    badgeCount: store.proactiveBriefings.filter { $0.feedback == nil }.count
-                ) {
-                    destination = .knowledge
+                    sidebarNavRow(
+                        icon: "cpu",
+                        title: s.botHome,
+                        isSelected: destination == .home,
+                        showPulseDot: !store.collaboratingBotIds.isEmpty
+                    ) {
+                        destination = .home
+                    }
+
+                    sidebarNavRow(
+                        icon: "books.vertical",
+                        title: s.knowledgeHubTitle,
+                        isSelected: destination == .knowledge,
+                        badgeCount: store.proactiveBriefings.filter { $0.feedback == nil }.count
+                    ) {
+                        destination = .knowledge
+                    }
                 }
             }
             .padding(.horizontal, PipiTokens.spacing12)
@@ -1267,7 +1270,7 @@ public struct PipiWorkspaceView: View {
 
             // Pinned Section Header for Threads & Channels (Sentence Case, No All-Caps)
             HStack(spacing: PipiTokens.spacing8) {
-                Text(s.t("频道与对话", "Threads"))
+                Text(store.isDeveloperModeEnabled ? s.t("频道与对话", "Threads") : s.t("任务", "Tasks"))
                     .font(PipiTokens.fontMicro)
                     .foregroundStyle(PipiTokens.textMuted)
 
@@ -2752,33 +2755,45 @@ public struct PipiWorkspaceView: View {
                 }
 
                 composerStack
-                    .frame(maxWidth: 700)
+                    .frame(maxWidth: PipiTokens.chatColumnMaxWidth)
 
-                let prompts = Array(store.activePersona.starterPrompts(lang).prefix(3))
+                let prompts = Array(store.activePersona.starterPrompts(lang).prefix(4))
                 if !prompts.isEmpty {
-                    HStack(spacing: PipiTokens.spacing8) {
+                    LazyVGrid(
+                        columns: [
+                            GridItem(.flexible(), spacing: PipiTokens.spacing12),
+                            GridItem(.flexible(), spacing: PipiTokens.spacing12)
+                        ],
+                        spacing: PipiTokens.spacing12
+                    ) {
                         ForEach(prompts, id: \.self) { prompt in
                             let isChipHovered = hoveredStarterPrompt == prompt
                             Button {
                                 Task { await store.sendPersonalMessage(prompt) }
                             } label: {
-                                HStack(spacing: 5) {
+                                HStack(alignment: .top, spacing: PipiTokens.spacing8) {
                                     Text(prompt)
                                         .font(PipiTokens.fontCaption)
                                         .foregroundStyle(isChipHovered ? PipiTokens.textPrimary : PipiTokens.textSecondary)
-                                        .lineLimit(1)
+                                        .multilineTextAlignment(.leading)
+                                        .lineLimit(2)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                     Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 10.5, weight: .semibold))
+                                        .font(.system(size: 11, weight: .medium))
                                         .foregroundStyle(isChipHovered ? PipiTokens.textPrimary : PipiTokens.textMuted)
+                                        .padding(.top, 2)
                                 }
-                                .padding(.horizontal, 13)
-                                .frame(height: 34)
-                                .background(isChipHovered ? PipiTokens.buttonSecondaryHoverBg : PipiTokens.buttonSecondaryBg)
-                                .overlay(
-                                    Capsule()
-                                        .stroke(isChipHovered ? PipiTokens.buttonHoverBorder : PipiTokens.borderSubtle, lineWidth: 1)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: PipiTokens.radiusCard, style: .continuous)
+                                        .fill(isChipHovered ? PipiTokens.bgSurfaceHover : PipiTokens.bgSurface)
                                 )
-                                .clipShape(Capsule())
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: PipiTokens.radiusCard, style: .continuous)
+                                        .strokeBorder(isChipHovered ? PipiTokens.borderStrong : PipiTokens.borderSubtle, lineWidth: 1)
+                                )
+                                .shadow(color: PipiTokens.shadowAmbient, radius: 3, y: 1)
                                 .animation(PipiMotion.adaptive(PipiMotion.snappy, reduceMotion: reduceMotion), value: isChipHovered)
                             }
                             .buttonStyle(PipiPressButtonStyle(pressedScale: 0.97))
@@ -2787,7 +2802,7 @@ public struct PipiWorkspaceView: View {
                             }
                         }
                     }
-                    .frame(maxWidth: 700)
+                    .frame(maxWidth: PipiTokens.chatColumnMaxWidth)
                 }
             }
             .padding(.horizontal, 38)
@@ -3275,7 +3290,9 @@ public struct PipiWorkspaceView: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
 
-            composerExecutionNodeStrip
+            if store.isDeveloperModeEnabled {
+                composerExecutionNodeStrip
+            }
 
             composerDock
         }
@@ -3422,11 +3439,13 @@ public struct PipiWorkspaceView: View {
                 }
             }
 
-            // Clean Minimal Bottom Row: + Menu (includes Engine/Model), Permission Picker, Voice, Send/Stop
+            // Clean Minimal Bottom Row: + Menu (and Permission Picker in Developer Mode), Voice, Send/Stop
             HStack(spacing: 6) {
                 composerPlusMenu
 
-                permissionTierPicker
+                if store.isDeveloperModeEnabled {
+                    permissionTierPicker
+                }
 
                 Spacer(minLength: 6)
 

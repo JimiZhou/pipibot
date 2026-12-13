@@ -354,13 +354,15 @@ html, body {
   gap: var(--pipi-btn-gap-mobile);
   height: var(--pipi-btn-height-mobile);
   padding: 0 var(--pipi-space-4);
-  border-radius: var(--pipi-radius-md);
+  border-radius: var(--pipi-radius-control);
   border: 1px solid var(--pipi-border-subtle);
   background: var(--pipi-bg-surface);
   color: var(--pipi-text-primary);
   font-family: var(--pipi-font-sans);
   font-size: var(--pipi-text-sm);
   font-weight: 500;
+  letter-spacing: var(--pipi-tracking-body);
+  box-shadow: var(--pipi-elevation-control);
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -400,7 +402,7 @@ html, body {
   height: var(--pipi-btn-height-desktop);
   gap: var(--pipi-btn-gap-desktop);
   padding: 0 var(--pipi-space-3);
-  border-radius: var(--pipi-radius-sm);
+  border-radius: var(--pipi-radius-item);
   font-size: var(--pipi-text-xs);
 }
 

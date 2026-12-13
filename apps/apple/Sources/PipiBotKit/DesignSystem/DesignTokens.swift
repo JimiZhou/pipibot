@@ -45,37 +45,37 @@ public enum PipiThemeMode: String, CaseIterable, Sendable, Identifiable {
 // MARK: - Tier 1: Foundations (Raw Immutable Palette)
 
 public enum PipiFoundations {
-    // Apple Space Black / Graphite Dark Scale (Precision Anodized Depth)
-    public static let obsidian950 = "#090A0C"
-    public static let obsidian900 = "#111215"
-    public static let obsidian850 = "#0C0D10"
-    public static let obsidian800 = "#191A1F"
-    public static let obsidian750 = "#23252C"
-    public static let obsidian650 = "#2E3038"
-    public static let obsidian550 = "#3D404A"
+    // Zero-Chroma Neutral Charcoal Dark Scale (#181818 Sidebar / #1F1F1F Canvas / #282828 Card)
+    public static let obsidian950 = "#141414"
+    public static let obsidian900 = "#1F1F1F"
+    public static let obsidian850 = "#181818"
+    public static let obsidian800 = "#282828"
+    public static let obsidian750 = "#303030"
+    public static let obsidian650 = "#3A3A3A"
+    public static let obsidian550 = "#4A4A4A"
 
-    // Apple Native Swiss Neutral Light Scale (#F5F5F7 System Tray + #FFFFFF Luminous Sheet)
+    // Paper-Ink Neutral Light Scale (#F2F2F2 Sidebar / #FFFFFF Canvas / #F1F1F1 Soft Surface)
     public static let vellum50 = "#FFFFFF"
-    public static let vellum100 = "#F5F5F7"
-    public static let vellum150 = "#F5F5F7"
-    public static let vellum200 = "#EBEBF0"
-    public static let vellum250 = "#E5E5EA"
-    public static let vellumUserBubble = "#EFEFF4"
+    public static let vellum100 = "#F1F1F1"
+    public static let vellum150 = "#F2F2F2"
+    public static let vellum200 = "#E8E8E8"
+    public static let vellum250 = "#E2E2E2"
+    public static let vellumUserBubble = "#F0F2F7"
 
-    // Apple Official Neutral Ink Scale (#1D1D1F / #515154 / #86868B)
-    public static let inkDarkPrimary = "#F5F5F7"
-    public static let inkDarkSecondary = "#A1A1A6"
-    public static let inkDarkMuted = "#6E6E73"
-    public static let inkLightPrimary = "#1D1D1F"
-    public static let inkLightSecondary = "#515154"
-    public static let inkLightMuted = "#86868B"
+    // Neutral Ink Scale (Dark: oklch 91%/72% neutral; Light: #141414 / #6B6B6B / #8C8C8C)
+    public static let inkDarkPrimary = "#E8E8E8"
+    public static let inkDarkSecondary = "#A3A3A3"
+    public static let inkDarkMuted = "#737373"
+    public static let inkLightPrimary = "#141414"
+    public static let inkLightSecondary = "#6B6B6B"
+    public static let inkLightMuted = "#8C8C8C"
 
     // Monochrome Primary Control Foundations
-    public static let controlLightPrimary = "#1D1D1F"
-    public static let controlLightHover = "#333336"
-    public static let controlLightSecondaryHover = "#E8E8ED"
-    public static let controlDarkPrimary = "#F5F5F7"
-    public static let controlDarkHover = "#E5E5EA"
+    public static let controlLightPrimary = "#141414"
+    public static let controlLightHover = "#393939"
+    public static let controlLightSecondaryHover = "#E8E8E8"
+    public static let controlDarkPrimary = "#E8E8E8"
+    public static let controlDarkHover = "#D4D4D4"
 
     // Brand Accents (Retained in Foundations for Optional Visual Highlights)
     public static let cobalt400 = "#4C8DF6"
@@ -340,7 +340,7 @@ public enum PipiTokens {
     // Dynamic Borders
     public static let borderSubtle = PipiFoundations.adaptiveColor(
         darkHex: PipiFoundations.pureWhite,
-        darkAlpha: 0.08,
+        darkAlpha: 0.10,
         lightHex: PipiFoundations.inkLightPrimary,
         lightAlpha: 0.08
     )
@@ -348,7 +348,7 @@ public enum PipiTokens {
         darkHex: PipiFoundations.pureWhite,
         darkAlpha: 0.16,
         lightHex: PipiFoundations.inkLightPrimary,
-        lightAlpha: 0.16
+        lightAlpha: 0.15
     )
     public static let borderFocus = PipiFoundations.adaptiveColor(
         darkHex: PipiFoundations.pureWhite,
@@ -769,15 +769,35 @@ public enum PipiTokens {
     public static let spacing24: CGFloat = 24
     public static let spacing32: CGFloat = 32
 
+    // Concentric Radius Scale (outer = inner + inset + 1pt)
+    public static let radiusChip: CGFloat = 4
+    public static let radiusBadge: CGFloat = 6
     public static let radiusXS: CGFloat = 6
+    public static let radiusItem: CGFloat = 8
     public static let radiusSM: CGFloat = 8
+    public static let radiusControl: CGFloat = 10
     public static let radiusMD: CGFloat = 10
+    public static let radiusPopover: CGFloat = 12
     public static let radiusLG: CGFloat = 12
+    public static let radiusActionCard: CGFloat = 14
+    public static let radiusCard: CGFloat = 16
     public static let radiusXL: CGFloat = 16
-    public static let radius2XL: CGFloat = 36
-    public static let radiusCardDesktop: CGFloat = 10
-    public static let radiusComposer: CGFloat = 14
+    public static let radiusDialog: CGFloat = 22
+    public static let radiusComposer: CGFloat = 24
+    public static let radiusBento: CGFloat = 24
+    public static let radius2XL: CGFloat = 24
+    public static let radiusCardDesktop: CGFloat = 12
     public static let radiusPill: CGFloat = 9999
+
+    /// Concentric outer radius helper (`inner + inset + 1pt`).
+    public static func concentricRadius(inner: CGFloat, inset: CGFloat) -> CGFloat {
+        inner + inset + 1
+    }
+
+    /// Conversation reading column and collapsed step timeline geometry.
+    public static let chatColumnMaxWidth: CGFloat = 768
+    public static let chatStatusColumn: CGFloat = 18
+    public static let chatStatusGap: CGFloat = 6
 
     /// Mobile button geometry rule: height 44pt, icon 18pt, gap 8pt
     public static let buttonHeightMobile: CGFloat = 44
@@ -822,18 +842,51 @@ public enum PipiTokens {
         design: Font.Design = .default,
         scale: CGFloat? = nil
     ) -> Font {
-        Font.system(size: scaledPointSize(size, scale: scale), weight: weight, design: design)
+        let pt = scaledPointSize(size, scale: scale)
+        if design == .monospaced {
+            return geistMonoOrSystemFont(size: pt, weight: weight)
+        }
+        return geistOrSystemFont(size: pt, weight: weight)
     }
 
-    public static var fontHero: Font { Font.system(size: scaledPointSize(28), weight: .medium, design: .default) }
-    public static var fontTitle: Font { Font.system(size: scaledPointSize(20), weight: .medium, design: .default) }
-    public static var fontHeadline: Font { Font.system(size: scaledPointSize(15.5), weight: .medium, design: .default) }
-    public static var fontBody: Font { Font.system(size: scaledPointSize(14.5), weight: .regular, design: .default) }
-    public static var fontSubheadline: Font { Font.system(size: scaledPointSize(13.5), weight: .medium, design: .default) }
-    public static var fontCaption: Font { Font.system(size: scaledPointSize(13), weight: .regular, design: .default) }
-    public static var fontMicro: Font { Font.system(size: scaledPointSize(12), weight: .medium, design: .default) }
-    public static var fontMono: Font { Font.system(size: scaledPointSize(13), weight: .regular, design: .monospaced) }
-    public static var fontMonoSmall: Font { Font.system(size: scaledPointSize(12), weight: .regular, design: .monospaced) }
+    /// Uses installed/bundled Geist for crisp Latin & tabular numerals, falling back cleanly to system SF Pro + PingFang SC.
+    private static func geistOrSystemFont(size: CGFloat, weight: Font.Weight) -> Font {
+        let postScriptName = (weight == .medium || weight == .semibold || weight == .bold) ? "Geist-Medium" : "Geist-Regular"
+        #if canImport(AppKit) && !targetEnvironment(macCatalyst)
+        if NSFont(name: postScriptName, size: size) != nil {
+            return Font.custom(postScriptName, size: size)
+        }
+        #elseif canImport(UIKit)
+        if UIFont(name: postScriptName, size: size) != nil {
+            return Font.custom(postScriptName, size: size)
+        }
+        #endif
+        return Font.system(size: size, weight: weight, design: .default)
+    }
+
+    private static func geistMonoOrSystemFont(size: CGFloat, weight: Font.Weight) -> Font {
+        let postScriptName = (weight == .medium || weight == .semibold || weight == .bold) ? "GeistMono-Medium" : "GeistMono-Regular"
+        #if canImport(AppKit) && !targetEnvironment(macCatalyst)
+        if NSFont(name: postScriptName, size: size) != nil {
+            return Font.custom(postScriptName, size: size)
+        }
+        #elseif canImport(UIKit)
+        if UIFont(name: postScriptName, size: size) != nil {
+            return Font.custom(postScriptName, size: size)
+        }
+        #endif
+        return Font.system(size: size, weight: weight, design: .monospaced)
+    }
+
+    public static var fontHero: Font { scaledFont(size: 28, weight: .medium) }
+    public static var fontTitle: Font { scaledFont(size: 20, weight: .medium) }
+    public static var fontHeadline: Font { scaledFont(size: 15.5, weight: .medium) }
+    public static var fontBody: Font { scaledFont(size: 14.5, weight: .regular) }
+    public static var fontSubheadline: Font { scaledFont(size: 13.5, weight: .medium) }
+    public static var fontCaption: Font { scaledFont(size: 13, weight: .regular) }
+    public static var fontMicro: Font { scaledFont(size: 12, weight: .medium) }
+    public static var fontMono: Font { scaledFont(size: 13, weight: .regular, design: .monospaced) }
+    public static var fontMonoSmall: Font { scaledFont(size: 12, weight: .regular, design: .monospaced) }
 
     public static let trackingHero: CGFloat = -0.45
     public static let trackingTitle: CGFloat = -0.30

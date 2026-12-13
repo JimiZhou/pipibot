@@ -3590,10 +3590,16 @@ export class PipiCliAgentRelayHost {
     const tools = grant.scope === 'control' ? catalog : catalog.filter((tool) =>
       grant.scope === 'observe' ? tool.observe : selected.has(tool.name));
     if (method === 'tools/list') {
+      // Avoid flooding LLM context with hundreds of raw $PATH `cmd_*`/`bin_*` binaries;
+      // expose only high-signal core, recipe, agent, browser, and fleet tools by default.
+      // Raw PATH binaries remain discoverable via `search_tools` and callable via `tools/call`.
+      const coreTools = grant.scope === 'control'
+        ? tools.filter((entry) => !entry.binary || Boolean(entry.recipe))
+        : tools;
       const offset = Number(params?.cursor ?? 0);
       if (!Number.isSafeInteger(offset) || offset < 0) return { error: { code: -32602, message: 'Invalid cursor' } };
       const end = offset + 100;
-      return { result: { tools: tools.slice(offset, end).map(mcpToolSchema), nextCursor: end < tools.length ? String(end) : undefined } };
+      return { result: { tools: coreTools.slice(offset, end).map(mcpToolSchema), nextCursor: end < coreTools.length ? String(end) : undefined } };
     }
     if (method !== 'tools/call') return { error: { code: -32601, message: 'Method not found' } };
     const tool = tools.find((entry) => entry.name === params?.name);

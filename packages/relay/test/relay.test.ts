@@ -853,9 +853,8 @@ test('Node MCP: local grants, remote tools and takeover of a live PiPiBot termin
       process.env.PATH = root + delimiter + originalPath;
       for (let index = 0; index < 101; index++) symlinkSync(process.execPath, join(root, 'test-probe-' + index));
       const first = (await request(control, 'tools/list')).result;
-      assert.equal(first.tools.length, 100);
-      const second = (await request(control, 'tools/list', { cursor: first.nextCursor })).result;
-      assert.ok(second.tools.length);
+      assert.ok(first.tools.length > 0 && first.tools.length < 100);
+      assert.ok(!first.tools.some((tool: { name: string }) => tool.name.startsWith('cmd_test-probe-')));
       const found = await call(control, 'search_tools', { query: 'test-probe-100' });
       assert.equal(found.tools[0].name, 'cmd_test-probe-100');
       selection.push('cmd_test-probe-100');

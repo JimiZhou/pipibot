@@ -38,42 +38,42 @@ function renderBrandLayout(page: BrandPageId, title: string, description: string
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?${ASSET_VER}" />
   <style>
     :root {
-      --bg: #FDFCF9;
-      --bg-soft: #F4F3EE;
+      --bg: #FCFCFC;
+      --bg-soft: #F1F1F1;
       --surface: #FFFFFF;
-      --surface-hover: #F5F4F0;
-      --border: rgba(23, 22, 20, 0.08);
-      --border-strong: rgba(23, 22, 20, 0.14);
-      --text: #171614;
-      --text-2: #63605A;
-      --text-3: #959088;
-      --accent: #0A84FF;
-      --btn-bg: #171614;
-      --btn-fg: #FFFFFF;
-      --glass: rgba(253, 252, 249, 0.80);
-      --halo: radial-gradient(circle, rgba(10, 132, 255, 0.14) 0%, rgba(10, 132, 255, 0) 68%);
-      --icon-shadow: 0 26px 54px -14px rgba(18, 30, 58, 0.30), 0 8px 18px -6px rgba(18, 30, 58, 0.14);
-      --shot-shadow: 0 34px 80px -24px rgba(16, 20, 30, 0.24), 0 6px 18px -6px rgba(16, 20, 30, 0.08);
+      --surface-hover: #E8E8E8;
+      --border: rgba(20, 20, 20, 0.08);
+      --border-strong: rgba(20, 20, 20, 0.15);
+      --text: #141414;
+      --text-2: #6B6B6B;
+      --text-3: #8C8C8C;
+      --accent: #141414;
+      --btn-bg: #141414;
+      --btn-fg: #FCFCFC;
+      --glass: rgba(252, 252, 252, 0.84);
+      --halo: radial-gradient(circle, rgba(20, 20, 20, 0.06) 0%, rgba(20, 20, 20, 0) 68%);
+      --icon-shadow: 0 24px 48px -16px rgba(20, 20, 20, 0.22), 0 4px 12px -4px rgba(20, 20, 20, 0.10);
+      --shot-shadow: 0 32px 72px -24px rgba(20, 20, 20, 0.20), 0 4px 14px -4px rgba(20, 20, 20, 0.08);
       --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #08090B;
-        --bg-soft: #111318;
-        --surface: #13161C;
-        --surface-hover: #1A1E26;
-        --border: rgba(255, 255, 255, 0.09);
+        --bg: #1F1F1F;
+        --bg-soft: #181818;
+        --surface: #282828;
+        --surface-hover: #303030;
+        --border: rgba(255, 255, 255, 0.10);
         --border-strong: rgba(255, 255, 255, 0.16);
-        --text: #F5F5F7;
-        --text-2: #A1A1AA;
-        --text-3: #71717A;
-        --accent: #4DA3FF;
-        --btn-bg: #F5F5F7;
-        --btn-fg: #08090B;
-        --glass: rgba(8, 9, 11, 0.80);
-        --halo: radial-gradient(circle, rgba(77, 163, 255, 0.18) 0%, rgba(77, 163, 255, 0) 68%);
-        --icon-shadow: 0 28px 60px -12px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(255, 255, 255, 0.12);
-        --shot-shadow: 0 40px 92px -22px rgba(0, 0, 0, 0.82), 0 0 0 1px rgba(255, 255, 255, 0.09);
+        --text: #E8E8E8;
+        --text-2: #A3A3A3;
+        --text-3: #737373;
+        --accent: #E8E8E8;
+        --btn-bg: #E8E8E8;
+        --btn-fg: #141414;
+        --glass: rgba(31, 31, 31, 0.86);
+        --halo: radial-gradient(circle, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 68%);
+        --icon-shadow: 0 24px 56px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.10);
+        --shot-shadow: 0 36px 84px -22px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.10);
       }
     }
 

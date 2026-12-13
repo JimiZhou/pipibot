@@ -675,9 +675,43 @@ public struct PipiIOSCompanionRootView: View {
                 }
             }
 
+            if store.pendingDecisions.count > 0 {
+                Button {
+                    selectedTab = .tasks
+                    tasksSegment = 0
+                } label: {
+                    HStack(spacing: PipiTokens.spacing8) {
+                        Circle()
+                            .fill(PipiTokens.stateWarning)
+                            .frame(width: 6, height: 6)
+                        Text(s.t("有 \(store.pendingDecisions.count) 项待你确认", "\(store.pendingDecisions.count) awaiting your confirmation"))
+                            .font(PipiTokens.fontCaption.weight(.medium))
+                            .foregroundStyle(PipiTokens.textPrimary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(PipiTokens.textMuted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 9)
+                    .background(
+                        RoundedRectangle(cornerRadius: PipiTokens.radiusControl, style: .continuous)
+                            .fill(PipiTokens.bgSurface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: PipiTokens.radiusControl, style: .continuous)
+                            .strokeBorder(PipiTokens.borderSubtle, lineWidth: 1)
+                    )
+                    .shadow(color: PipiTokens.shadowAmbient, radius: 3, y: 1)
+                }
+                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.98))
+                .padding(.horizontal, PipiTokens.spacing12)
+                .padding(.bottom, 4)
+            }
+
             iosFloatingComposer(
                 text: $draftInput,
-                placeholder: s.t("给 \(store.activePersona.name(lang)) 发消息…", "Message \(store.activePersona.name(lang))…"),
+                placeholder: s.t("说出目标，交给 \(store.activePersona.name(lang))…", "Tell \(store.activePersona.name(lang)) your goal…"),
                 isGenerating: store.isGeneratingReply,
                 onSend: {
                     let clean = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)

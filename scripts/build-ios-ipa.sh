@@ -9,7 +9,7 @@ APPLE_DIR="$REPO_ROOT/apps/apple"
 DIST_DIR="${PIPIBOT_DIST_DIR:-$REPO_ROOT/dist}"
 BUILD_CONFIG="${PIPIBOT_IOS_BUILD_CONFIG:-Release}"
 DERIVED_DIR="${PIPIBOT_IOS_DEVICE_DERIVED_DATA:-$APPLE_DIR/.build/ios-device-derived}"
-VERSION="${PIPIBOT_VERSION:-0.14.0}"
+VERSION="${PIPIBOT_VERSION:-0.15.0}"
 IPA_PATH="$DIST_DIR/PiPiBot-${VERSION}-iOS-unsigned.ipa"
 STAGE_DIR="$DIST_DIR/.ipa-stage"
 APP_BUNDLE="$STAGE_DIR/Payload/PipiBotIOS.app"
@@ -111,7 +111,7 @@ cat > "$APP_BUNDLE/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>0.14.0</string>
+  <string>0.15.0</string>
   <key>CFBundleVersion</key>
   <string>14</string>
   <key>CFBundleSupportedPlatforms</key>

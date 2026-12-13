@@ -48,30 +48,52 @@ public enum PipiWeChatRoutingMode: String, Codable, CaseIterable, Identifiable, 
 /// - Only genuinely long-running tasks (>= `checkInDelaySeconds`) emit AT MOST ONE brief, natural human check-in.
 /// - Raw tool-call narrations, URLs, and CLI fallback chatter are never blasted into WeChat.
 public actor PipiWeChatQuietProgressGate {
-    public static let defaultCheckInDelaySeconds: TimeInterval = 15.0
+    public static let defaultCheckInDelaySeconds: TimeInterval = 12.0
+    public static let defaultFollowUpIntervalSeconds: TimeInterval = 40.0
+    public static let maxCheckInsPerTurn: Int = 3
 
     private let startedAt: Date
     private let checkInDelaySeconds: TimeInterval
+    private let followUpIntervalSeconds: TimeInterval
     private let checkInMessage: String
-    private var hasSentCheckIn: Bool = false
+    private var checkInsSent: Int = 0
+    private var lastSentAt: Date? = nil
+    private var lastSentNote: String = ""
 
     public init(
         startedAt: Date = Date(),
         checkInDelaySeconds: TimeInterval = defaultCheckInDelaySeconds,
-        checkInMessage: String = "还在深挖核实，稍等我一下。"
+        followUpIntervalSeconds: TimeInterval = defaultFollowUpIntervalSeconds,
+        checkInMessage: String = "还在处理中，有进展我立刻同步你。"
     ) {
         self.startedAt = startedAt
         self.checkInDelaySeconds = checkInDelaySeconds
+        self.followUpIntervalSeconds = followUpIntervalSeconds
         self.checkInMessage = checkInMessage
     }
 
-    /// Evaluates whether a single calm long-task check-in should be sent at `now`.
-    /// Returns the calm check-in text at most once per turn, or `nil` to stay quiet.
-    public func messageToSend(now: Date = Date()) -> String? {
-        guard !hasSentCheckIn else { return nil }
-        guard now.timeIntervalSince(startedAt) >= checkInDelaySeconds else { return nil }
-        hasSentCheckIn = true
-        return checkInMessage
+    /// Evaluates whether a calm, context-aware progress update should be sent at `now`.
+    /// Sends first check-in at `checkInDelaySeconds`, then at most one update every `followUpIntervalSeconds`
+    /// only when the activity note meaningfully advances (capped at `maxCheckInsPerTurn`).
+    public func messageToSend(latestNote: String? = nil, now: Date = Date()) -> String? {
+        guard checkInsSent < Self.maxCheckInsPerTurn else { return nil }
+        let cleanNote = (latestNote ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if checkInsSent == 0 {
+            guard now.timeIntervalSince(startedAt) >= checkInDelaySeconds else { return nil }
+            checkInsSent = 1
+            lastSentAt = now
+            lastSentNote = cleanNote
+            if !cleanNote.isEmpty && !cleanNote.hasPrefix("正在处理微信消息") {
+                return "还在处理中：\(cleanNote)"
+            }
+            return checkInMessage
+        }
+        guard let prev = lastSentAt, now.timeIntervalSince(prev) >= followUpIntervalSeconds else { return nil }
+        guard !cleanNote.isEmpty, cleanNote != lastSentNote, !cleanNote.hasPrefix("正在处理微信消息") else { return nil }
+        checkInsSent += 1
+        lastSentAt = now
+        lastSentNote = cleanNote
+        return "最新进展：\(cleanNote)"
     }
 }
 
@@ -1317,11 +1339,32 @@ public final class PipiWeChatILinkManager {
                 ? (ctx.activeConversationId ?? ctx.activeConversationIdByBot[targetBotId])
                 : ctx.activeConversationIdByBot[targetBotId]
 
-            // Quiet Jarvis progress gate: relies on native WeChat `sendtyping` indicator;
-            // sends ZERO pre-delivery chatter for normal turns and at most ONE calm check-in if a task runs >= 15s.
+            // Quiet Jarvis progress gate + independent heartbeat watchdog:
+            // Keeps WeChat `sendtyping` alive every 8s and sends contextual progress if silent >= 12s.
             let progressGate = PipiWeChatQuietProgressGate()
             let userIdCopy = inbound.fromUserId
             let ctxTokenCopy = inbound.contextToken
+            let typingEnabledCopy = typingIndicatorEnabled
+
+            let watchdogTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    guard !Task.isCancelled, let self else { break }
+                    if typingEnabledCopy {
+                        await self.sendTyping(toUserId: userIdCopy, contextToken: ctxTokenCopy, status: 1, creds: creds)
+                    }
+                    let note = await MainActor.run { self.lastActivityNote }
+                    if let calmCheckIn = await progressGate.messageToSend(latestNote: note) {
+                        await self.sendTextMessage(
+                            toUserId: userIdCopy,
+                            contextToken: ctxTokenCopy,
+                            text: calmCheckIn,
+                            creds: creds
+                        )
+                    }
+                }
+            }
+            defer { watchdogTask.cancel() }
 
             let outcome: (reply: PipiWeChatOutboundReply, resolvedConversationId: String?)
             if let progressExec = bridge.executeTurnWithProgress {
@@ -1339,7 +1382,7 @@ public final class PipiWeChatILinkManager {
                                 self?.lastActivityNote = clean
                             }
                         }
-                        if let calmCheckIn = await progressGate.messageToSend() {
+                        if let calmCheckIn = await progressGate.messageToSend(latestNote: clean) {
                             await self?.sendTextMessage(
                                 toUserId: userIdCopy,
                                 contextToken: ctxTokenCopy,

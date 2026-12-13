@@ -136,18 +136,18 @@ export function renderUniversalPWAHTML(options?: {
     :root {
       --canvas: #FFFFFF;
       --surface: #FFFFFF;
-      --surface-soft: #F8F8F9;
-      --surface-hover: #EFEFF1;
-      --glass: rgba(255, 255, 255, 0.92);
-      --border: rgba(23, 23, 23, 0.08);
-      --border-strong: rgba(23, 23, 23, 0.16);
-      --ink: #171717;
-      --ink-2: #52525B;
-      --ink-3: #71717A;
-      --soul: #171717;
-      --soul-ink: #FFFFFF;
-      --soul-soft: rgba(23, 23, 23, 0.06);
-      --soul-glow: rgba(23, 23, 23, 0.08);
+      --surface-soft: #F1F1F1;
+      --surface-hover: #E8E8E8;
+      --glass: rgba(252, 252, 252, 0.90);
+      --border: rgba(20, 20, 20, 0.08);
+      --border-strong: rgba(20, 20, 20, 0.15);
+      --ink: #141414;
+      --ink-2: #6B6B6B;
+      --ink-3: #8C8C8C;
+      --soul: #141414;
+      --soul-ink: #FCFCFC;
+      --soul-soft: rgba(20, 20, 20, 0.06);
+      --soul-glow: rgba(20, 20, 20, 0.08);
       --ok: #047857;
       --ok-soft: rgba(4, 120, 87, 0.11);
       --warn: #B45309;
@@ -156,30 +156,30 @@ export function renderUniversalPWAHTML(options?: {
       --err-soft: rgba(185, 28, 28, 0.11);
       --diff-add: rgba(4, 120, 87, 0.11);
       --diff-del: rgba(185, 28, 28, 0.10);
-      --shadow-sm: 0 1px 4px rgba(23, 23, 23, 0.04);
-      --shadow-md: 0 12px 32px rgba(23, 23, 23, 0.08);
+      --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.08);
+      --shadow-md: 0 12px 32px -16px rgba(20, 20, 20, 0.16), 0 1px 2px rgba(20, 20, 20, 0.05);
       --radius: 10px;
-      --term-bg: #0B0C0E;
-      --term-surface: #141518;
-      --term-border: rgba(255, 255, 255, 0.08);
-      --term-ink: #F4F4F5;
-      --term-muted: #A1A1AA;
+      --term-bg: #141414;
+      --term-surface: #181818;
+      --term-border: rgba(255, 255, 255, 0.10);
+      --term-ink: #E8E8E8;
+      --term-muted: #A3A3A3;
     }
     [data-theme="dark"] {
-      --canvas: #0F1012;
-      --surface: #141518;
-      --surface-soft: #181A1E;
-      --surface-hover: #22242A;
-      --glass: rgba(15, 16, 18, 0.90);
-      --border: rgba(255, 255, 255, 0.08);
+      --canvas: #1F1F1F;
+      --surface: #282828;
+      --surface-soft: #181818;
+      --surface-hover: #303030;
+      --glass: rgba(31, 31, 31, 0.88);
+      --border: rgba(255, 255, 255, 0.10);
       --border-strong: rgba(255, 255, 255, 0.16);
-      --ink: #F4F4F5;
-      --ink-2: #A1A1AA;
-      --ink-3: #71717A;
-      --soul: #F4F4F5;
-      --soul-ink: #0F1012;
+      --ink: #E8E8E8;
+      --ink-2: #A3A3A3;
+      --ink-3: #737373;
+      --soul: #E8E8E8;
+      --soul-ink: #141414;
       --soul-soft: rgba(255, 255, 255, 0.08);
-      --soul-glow: rgba(0, 0, 0, 0.20);
+      --soul-glow: rgba(0, 0, 0, 0.24);
       --ok: #10B981;
       --ok-soft: rgba(16, 185, 129, 0.14);
       --warn: #F59E0B;
@@ -188,25 +188,25 @@ export function renderUniversalPWAHTML(options?: {
       --err-soft: rgba(239, 68, 68, 0.14);
       --diff-add: rgba(16, 185, 129, 0.14);
       --diff-del: rgba(239, 68, 68, 0.14);
-      --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
-      --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.45);
+      --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.24);
+      --shadow-md: 0 12px 32px -16px rgba(0, 0, 0, 0.44), 0 1px 2px rgba(0, 0, 0, 0.16);
     }
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
-        --canvas: #0F1012;
-        --surface: #141518;
-        --surface-soft: #181A1E;
-        --surface-hover: #22242A;
-        --glass: rgba(15, 16, 18, 0.90);
-        --border: rgba(255, 255, 255, 0.08);
+        --canvas: #1F1F1F;
+        --surface: #282828;
+        --surface-soft: #181818;
+        --surface-hover: #303030;
+        --glass: rgba(31, 31, 31, 0.88);
+        --border: rgba(255, 255, 255, 0.10);
         --border-strong: rgba(255, 255, 255, 0.16);
-        --ink: #F4F4F5;
-        --ink-2: #A1A1AA;
-        --ink-3: #71717A;
-        --soul: #F4F4F5;
-        --soul-ink: #0F1012;
+        --ink: #E8E8E8;
+        --ink-2: #A3A3A3;
+        --ink-3: #737373;
+        --soul: #E8E8E8;
+        --soul-ink: #141414;
         --soul-soft: rgba(255, 255, 255, 0.08);
-        --soul-glow: rgba(0, 0, 0, 0.20);
+        --soul-glow: rgba(0, 0, 0, 0.24);
         --ok: #10B981;
         --ok-soft: rgba(16, 185, 129, 0.14);
         --warn: #F59E0B;
@@ -215,15 +215,15 @@ export function renderUniversalPWAHTML(options?: {
         --err-soft: rgba(239, 68, 68, 0.14);
         --diff-add: rgba(16, 185, 129, 0.14);
         --diff-del: rgba(239, 68, 68, 0.14);
-        --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.25);
-        --shadow-md: 0 14px 36px rgba(0, 0, 0, 0.45);
+        --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.24);
+        --shadow-md: 0 12px 32px -16px rgba(0, 0, 0, 0.44), 0 1px 2px rgba(0, 0, 0, 0.16);
       }
     }
 
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body {
       margin: 0; padding: 0; height: 100%; background: var(--canvas); color: var(--ink);
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+      font-family: "Geist Variable", "Geist", "Noto Sans SC Variable", "PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
       -webkit-font-smoothing: antialiased; overflow: hidden;
     }
 

@@ -18,45 +18,45 @@ export function renderLoginAndDevicesHTML(): string {
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <style>
     :root {
-      --bg: #f5f5f7;
-      --bg-glow: radial-gradient(60% 45% at 50% 0%, rgba(255, 255, 255, 0.95) 0%, rgba(245, 245, 247, 0) 100%);
-      --card: rgba(255, 255, 255, 0.88);
+      --bg: #fcfcfc;
+      --bg-glow: radial-gradient(60% 45% at 50% 0%, rgba(255, 255, 255, 0.96) 0%, rgba(252, 252, 252, 0) 100%);
+      --card: rgba(255, 255, 255, 0.94);
       --card-solid: #ffffff;
-      --surface: #f2f2f4;
-      --surface-hover: #eaeaeD;
-      --ink: #111113;
-      --secondary: #52525b;
-      --muted: #86868b;
-      --border: rgba(17, 17, 19, 0.08);
-      --border-strong: rgba(17, 17, 19, 0.16);
+      --surface: #f1f1f1;
+      --surface-hover: #e8e8e8;
+      --ink: #141414;
+      --secondary: #6b6b6b;
+      --muted: #8c8c8c;
+      --border: rgba(20, 20, 20, 0.08);
+      --border-strong: rgba(20, 20, 20, 0.15);
       --specular: rgba(255, 255, 255, 0.92);
-      --ok: #059669;
-      --ok-soft: rgba(5, 150, 105, 0.12);
-      --err: #dc2626;
-      --err-soft: rgba(220, 38, 38, 0.08);
-      --shadow-card: 0 1px 2px rgba(0,0,0,0.04), 0 18px 48px -12px rgba(0,0,0,0.08);
-      --shadow-btn: 0 1px 2px rgba(0,0,0,0.06);
+      --ok: #047857;
+      --ok-soft: rgba(4, 120, 87, 0.11);
+      --err: #b91c1c;
+      --err-soft: rgba(185, 28, 28, 0.09);
+      --shadow-card: 0 1px 3px rgba(0,0,0,0.06), 0 18px 48px -16px rgba(0,0,0,0.10);
+      --shadow-btn: 0 1px 3px rgba(0,0,0,0.10);
     }
     @media (prefers-color-scheme: dark) {
       :root {
-        --bg: #090a0c;
-        --bg-glow: radial-gradient(65% 45% at 50% 0%, rgba(255, 255, 255, 0.06) 0%, rgba(9, 10, 12, 0) 100%);
-        --card: rgba(22, 23, 27, 0.82);
-        --card-solid: #16171b;
-        --surface: #1e2026;
-        --surface-hover: #262932;
-        --ink: #f5f5f7;
-        --secondary: #a1a1aa;
-        --muted: #71717a;
-        --border: rgba(255, 255, 255, 0.08);
+        --bg: #1f1f1f;
+        --bg-glow: radial-gradient(65% 45% at 50% 0%, rgba(255, 255, 255, 0.04) 0%, rgba(31, 31, 31, 0) 100%);
+        --card: rgba(40, 40, 40, 0.92);
+        --card-solid: #282828;
+        --surface: #282828;
+        --surface-hover: #303030;
+        --ink: #e8e8e8;
+        --secondary: #a3a3a3;
+        --muted: #737373;
+        --border: rgba(255, 255, 255, 0.10);
         --border-strong: rgba(255, 255, 255, 0.16);
-        --specular: rgba(255, 255, 255, 0.14);
+        --specular: rgba(255, 255, 255, 0.12);
         --ok: #10b981;
-        --ok-soft: rgba(16, 185, 129, 0.15);
-        --err: #f87171;
-        --err-soft: rgba(248, 113, 113, 0.12);
-        --shadow-card: 0 1px 2px rgba(0,0,0,0.5), 0 24px 60px -12px rgba(0,0,0,0.65);
-        --shadow-btn: 0 1px 2px rgba(0,0,0,0.35);
+        --ok-soft: rgba(16, 185, 129, 0.14);
+        --err: #ef4444;
+        --err-soft: rgba(239, 68, 68, 0.14);
+        --shadow-card: 0 1px 3px rgba(0,0,0,0.34), 0 24px 60px -16px rgba(0,0,0,0.52);
+        --shadow-btn: 0 1px 3px rgba(0,0,0,0.24);
       }
     }
     * { box-sizing: border-box; }
@@ -64,7 +64,7 @@ export function renderLoginAndDevicesHTML(): string {
     body {
       margin: 0;
       min-height: 100vh;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "PingFang SC", "Helvetica Neue", sans-serif;
+      font-family: "Geist Variable", "Geist", "Noto Sans SC Variable", "PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
       background-color: var(--bg);
       background-image: var(--bg-glow);
       color: var(--ink);

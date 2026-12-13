@@ -1,9 +1,9 @@
 // PiPiBot — Clean-room MIT implementation.
 // Copyright (c) 2026 JimiZhou & PipiBot Contributors. Licensed under the MIT License.
 //
-// Consumer-Grade Minimalist iOS Personal Assistant Experience:
-// Inspired by warm-paper tactile surfaces, living procedural presence, fluid sheets,
-// high-contrast conversation rhythm, live Board tasks, and ambient voice companionship.
+// Apple-Native iOS Experience:
+// Native TabView & NavigationStack, Manus-grade animated rich chat with Photo OCR & Voice,
+// one-screen global multi-device overview + Dynamic Island & Widgets control, and slimmed-down Settings.
 
 import SwiftUI
 import PipiBotKit
@@ -26,27 +26,27 @@ public enum PipiIOSTab: String, CaseIterable, Sendable, Identifiable {
     public func title(_ s: PipiStrings) -> String {
         switch self {
         case .chat: return s.t("对话", "Chat")
-        case .tasks: return s.t("任务", "Tasks")
-        case .bots: return s.t("伙伴", "Agents")
-        case .settings: return s.t("我的", "Me")
+        case .tasks: return s.t("全局", "Overview")
+        case .bots: return s.t("智能体", "Agents")
+        case .settings: return s.t("设置", "Settings")
         }
     }
 
     public var iconName: String {
         switch self {
         case .chat: return "bubble.left.and.bubble.right"
-        case .tasks: return "checklist"
+        case .tasks: return "square.grid.2x2"
         case .bots: return "person.2"
-        case .settings: return "slider.horizontal.3"
+        case .settings: return "gearshape"
         }
     }
 
     public var selectedIconName: String {
         switch self {
         case .chat: return "bubble.left.and.bubble.right.fill"
-        case .tasks: return "checklist"
+        case .tasks: return "square.grid.2x2.fill"
         case .bots: return "person.2.fill"
-        case .settings: return "slider.horizontal.3"
+        case .settings: return "gearshape.fill"
         }
     }
 }
@@ -58,38 +58,32 @@ public struct PipiIOSCompanionRootView: View {
     @State private var isInGroupRoom: Bool = false
     @State private var draftInput: String = ""
     @State private var groupDraftInput: String = ""
+    @State private var pendingAttachments: [PipiChatAttachment] = []
+    @State private var replyStartedAt: Date = Date()
 
-    // Clean Modal Sheets (replaces triple-stacked headers & inline form clutter)
+    // Modal Sheets
     @State private var showThreadsDrawer: Bool = false
     @State private var showBotSwitcher: Bool = false
     @State private var showVoiceSheet: Bool = false
-    @State private var showTerminalSheet: Bool = false
     @State private var showNewBoardTaskSheet: Bool = false
-    @State private var showFleetSheet = false
+    @State private var showFleetSheet: Bool = false
     @State private var showAddBotSheet: Bool = false
     @State private var showAddModelSheet: Bool = false
-    @State private var showAdvancedConnection: Bool = false
+    @State private var showClearChatsConfirm: Bool = false
+
     #if canImport(PhotosUI)
     @State private var selectedPhotoItem: PhotosPickerItem? = nil
     @State private var isRunningVisionOCR: Bool = false
     #endif
 
-    // Tasks & Board State
-    @State private var tasksSegment: Int = 0 // 0 = Needs You, 1 = Live Board
-    @State private var boardChannelFilter: String? = nil
+    // Quick Task & Model Form State
     @State private var newTaskTitle: String = ""
-    @State private var newTaskChannel: String = "inbox"
-    @State private var newTaskPriority: PipiBoardTaskPriority = .normal
-    @State private var iosWorktreeFeedbackDraft: String = ""
-
-    // Settings / Model Form State
-    @State private var meshHubURLDraft: String = "http://127.0.0.1:4242"
-    @State private var meshHubTokenDraft: String = ""
-    @State private var ecoSkillURLDraft: String = ""
     @State private var modelPreset: PipiLLMProviderKind = .openai
     @State private var modelApiKey: String = ""
     @State private var modelBaseURL: String = PipiLLMProviderKind.openai.defaultBaseURL
     @State private var modelId: String = PipiLLMProviderKind.openai.defaultModelId
+
+    @State private var liveActivityCoordinator = PipiLiveActivityCoordinator.shared
 
     public init(store: PipiAppStore) {
         self.store = store
@@ -99,64 +93,16 @@ public struct PipiIOSCompanionRootView: View {
     private var lang: PipiResolvedLanguage { store.resolvedLanguage }
     private var activeAccent: Color { PipiTokens.color(for: store.activePersona.accent) }
 
-    private var totalPendingAttentionCount: Int {
-        store.pendingDecisions.count
-            + store.boardNeedsYouThreads.count
-            + store.worktreeSessions.filter { $0.status == .readyForReview }.count
-            + store.blueprintEvolutionProposals.filter { $0.status == .pending }.count
+    private var pendingCount: Int {
+        store.pendingDecisions.count + store.boardNeedsYouThreads.count
     }
 
-    private enum IOSFocusAction {
-        case needsYou
-        case claimNext
-        case monitor
-        case createTask
-
-        var iconName: String {
-            switch self {
-            case .needsYou: return "bell.badge"
-            case .claimNext: return "arrow.right.circle"
-            case .monitor: return "waveform.path.ecg"
-            case .createTask: return "plus.circle"
-            }
-        }
+    private var onlineDevices: [PipiAccountDevice] {
+        store.accountClient.devices.filter(\.isOnline)
     }
 
-    private var iosFocusAction: IOSFocusAction {
-        if totalPendingAttentionCount > 0 { return .needsYou }
-        if store.boardThreads.contains(where: { $0.status == .open }) { return .claimNext }
-        if !store.activeRuns.isEmpty || !store.activeGroupLanes.isEmpty { return .monitor }
-        return .createTask
-    }
-
-    private var iosFocusTitle: String {
-        switch iosFocusAction {
-        case .needsYou: return s.t("先处理待确认事项", "Resolve pending decisions")
-        case .claimNext: return s.t("继续推进下一项任务", "Continue with the next task")
-        case .monitor: return s.t("查看助手进展", "Check assistant progress")
-        case .createTask: return s.t("把一个目标交给助手", "Hand a goal to your assistants")
-        }
-    }
-
-    private var iosFocusDetail: String {
-        switch iosFocusAction {
-        case .needsYou: return s.t("助手正在等待你的审批或选择。", "An assistant is waiting for your approval or choice.")
-        case .claimNext: return s.t("从任务板认领一项没有阻塞的任务。", "Claim an unblocked task from the board.")
-        case .monitor: return s.t("后台任务正在运行，打开任务板查看状态。", "Background work is running. Open Tasks to see the status.")
-        case .createTask: return s.t("创建任务后，Mac 与远程节点可以继续推进。", "Create a task for your Mac and remote nodes to continue.")
-        }
-    }
-
-    private func performIOSFocusAction() {
-        switch iosFocusAction {
-        case .needsYou:
-            tasksSegment = 0
-        case .claimNext, .monitor:
-            tasksSegment = 1
-        case .createTask:
-            showNewBoardTaskSheet = true
-        }
-        triggerHaptic(.light)
+    private var activeTasksCount: Int {
+        store.activeRuns.count + store.boardThreads.filter { $0.status == .claimed }.count
     }
 
     private var activeGroup: PipiGroupChat? {
@@ -164,41 +110,11 @@ public struct PipiIOSCompanionRootView: View {
     }
 
     public var body: some View {
-        ZStack(alignment: .bottom) {
-            (selectedTab == .chat ? PipiTokens.bgCanvas : PipiTokens.bgWindowTray)
-                .ignoresSafeArea()
-
+        Group {
             if !store.hasCompletedOnboarding {
                 iosOnboardingView
             } else {
-                mainConsumerShell
-            }
-
-            if showAddModelSheet {
-                PipiFormSheet(
-                    title: s.addModelProvider,
-                    subtitle: s.t("连接任意兼容 OpenAI / Anthropic 的模型服务", "Connect any OpenAI or Anthropic compatible model"),
-                    detent: .compact,
-                    submitLabel: s.saveAndUse,
-                    submitIcon: "checkmark",
-                    onCancel: { showAddModelSheet = false },
-                    onSubmit: {
-                        let cfg = PipiLLMProviderConfig(
-                            name: modelPreset.displayName,
-                            kind: modelPreset,
-                            baseURL: modelBaseURL,
-                            apiKey: modelApiKey,
-                            modelId: modelId.isEmpty ? modelPreset.defaultModelId : modelId
-                        )
-                        if cfg.isReady {
-                            store.upsertLLMProvider(cfg, setAsDefault: true)
-                            triggerHaptic(.success)
-                            showAddModelSheet = false
-                        }
-                    }
-                ) {
-                    iosModelFormFields
-                }
+                nativeTabShell
             }
         }
         .preferredColorScheme(store.themeMode.colorSchemeOverride)
@@ -220,15 +136,6 @@ public struct PipiIOSCompanionRootView: View {
             )
             .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showTerminalSheet) {
-            PipiIOSTerminalSheetView(
-                store: store,
-                onDismiss: { showTerminalSheet = false },
-                onHaptic: triggerHaptic
-            )
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
-        }
         .sheet(isPresented: $showNewBoardTaskSheet) {
             newBoardTaskSheet
                 .presentationDetents([.medium])
@@ -241,6 +148,26 @@ public struct PipiIOSCompanionRootView: View {
             addBotCatalogSheet
                 .presentationDetents([.large])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showAddModelSheet) {
+            iosAddModelSheet
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+        .task {
+            await store.accountClient.refreshProfile()
+            PipiIOSWidgetBridge.syncWidgetsAndLiveActivity(from: store)
+        }
+        .onChange(of: store.isGeneratingReply) { _, generating in
+            if generating {
+                replyStartedAt = Date()
+            } else {
+                triggerHaptic(.success)
+            }
+            PipiIOSWidgetBridge.syncWidgetsAndLiveActivity(from: store)
+        }
+        .onChange(of: pendingCount) { _, _ in
+            PipiIOSWidgetBridge.syncWidgetsAndLiveActivity(from: store)
         }
         .onOpenURL { url in
             if let action = PipiIOSDeepLinkRouter.parse(url) {
@@ -264,19 +191,22 @@ public struct PipiIOSCompanionRootView: View {
                     selectedPhotoItem = nil
                 }
                 if let data = try? await newItem.loadTransferable(type: Data.self) {
+                    let tempURL = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("pipi-photo-\(UUID().uuidString.prefix(8)).jpg")
+                    try? data.write(to: tempURL, options: .atomic)
                     let ocr = await PipiOnDeviceNPUEngine.analyzeImageData(data)
-                    let header = s.t("[本机 Apple Vision NPU 识图结果 · \(ocr.elapsedMs)ms]", "[On-Device Vision NPU · \(ocr.elapsedMs)ms]")
-                    var snippet = header
-                    if !ocr.recognizedText.isEmpty {
-                        snippet += "\n\(ocr.recognizedText)"
+                    var extractedParts: [String] = []
+                    if !ocr.recognizedText.isEmpty { extractedParts.append(ocr.recognizedText) }
+                    if !ocr.barcodes.isEmpty { extractedParts.append("QR: \(ocr.barcodes.joined(separator: ", "))") }
+                    let att = PipiChatAttachment(
+                        name: tempURL.lastPathComponent,
+                        path: tempURL.path,
+                        sizeBytes: data.count,
+                        textContent: extractedParts.isEmpty ? nil : extractedParts.joined(separator: "\n")
+                    )
+                    withAnimation(.spring(response: 0.30, dampingFraction: 1.0)) {
+                        pendingAttachments.append(att)
                     }
-                    if !ocr.barcodes.isEmpty {
-                        snippet += "\nQR/条码: \(ocr.barcodes.joined(separator: ", "))"
-                    }
-                    if !ocr.sceneLabels.isEmpty {
-                        snippet += "\n画面元素: \(ocr.sceneLabels.joined(separator: ", "))"
-                    }
-                    draftInput = draftInput.isEmpty ? snippet : "\(draftInput)\n\n\(snippet)"
                     triggerHaptic(.success)
                 }
             }
@@ -284,37 +214,1091 @@ public struct PipiIOSCompanionRootView: View {
         #endif
     }
 
-    // MARK: - 1. Serene First-Launch Onboarding (Warm Paper)
+    // MARK: - 1. Native Apple TabView Shell
+
+    private var nativeTabShell: some View {
+        TabView(selection: $selectedTab) {
+            chatNavigationTab
+                .tag(PipiIOSTab.chat)
+                .tabItem {
+                    Label(PipiIOSTab.chat.title(s), systemImage: selectedTab == .chat ? PipiIOSTab.chat.selectedIconName : PipiIOSTab.chat.iconName)
+                }
+
+            globalOverviewNavigationTab
+                .tag(PipiIOSTab.tasks)
+                .tabItem {
+                    Label(PipiIOSTab.tasks.title(s), systemImage: selectedTab == .tasks ? PipiIOSTab.tasks.selectedIconName : PipiIOSTab.tasks.iconName)
+                }
+                .badge(pendingCount > 0 ? pendingCount : 0)
+
+            agentsNavigationTab
+                .tag(PipiIOSTab.bots)
+                .tabItem {
+                    Label(PipiIOSTab.bots.title(s), systemImage: selectedTab == .bots ? PipiIOSTab.bots.selectedIconName : PipiIOSTab.bots.iconName)
+                }
+
+            settingsNavigationTab
+                .tag(PipiIOSTab.settings)
+                .tabItem {
+                    Label(PipiIOSTab.settings.title(s), systemImage: selectedTab == .settings ? PipiIOSTab.settings.selectedIconName : PipiIOSTab.settings.iconName)
+                }
+        }
+        .tint(PipiTokens.textPrimary)
+    }
+
+    // MARK: - 2. Tab 1: Manus-Grade Native Chat
+
+    private var chatNavigationTab: some View {
+        NavigationStack {
+            Group {
+                if isInGroupRoom, let group = activeGroup {
+                    iosGroupRoomStream(group: group)
+                } else {
+                    iosDirectChatStream
+                }
+            }
+            .background(PipiTokens.bgCanvas.ignoresSafeArea())
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .navigation) {
+                    Button {
+                        triggerHaptic(.light)
+                        showThreadsDrawer = true
+                    } label: {
+                        Image(systemName: "line.3.horizontal")
+                            .foregroundStyle(PipiTokens.textPrimary)
+                    }
+                    .accessibilityLabel(s.t("对话列表", "Conversations"))
+                }
+
+                ToolbarItem(placement: .principal) {
+                    Button {
+                        triggerHaptic(.light)
+                        if isInGroupRoom {
+                            showThreadsDrawer = true
+                        } else {
+                            showBotSwitcher = true
+                        }
+                    } label: {
+                        HStack(spacing: 6) {
+                            if isInGroupRoom, let grp = activeGroup {
+                                Image(systemName: "person.2")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(PipiTokens.textSecondary)
+                                Text(grp.title)
+                                    .font(PipiTokens.fontHeadline)
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                    .lineLimit(1)
+                            } else {
+                                PipiBotPersonaGlyph(persona: store.activePersona, size: 20, isSelected: true)
+                                Text(store.activePersona.name(lang))
+                                    .font(PipiTokens.fontHeadline)
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                    .lineLimit(1)
+                            }
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(PipiTokens.textMuted)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button {
+                        triggerHaptic(.medium)
+                        showVoiceSheet = true
+                    } label: {
+                        Image(systemName: "waveform")
+                            .foregroundStyle(store.isVoiceCallActive ? PipiTokens.stateSuccess : PipiTokens.textPrimary)
+                    }
+                    .accessibilityLabel(s.t("语音对话", "Voice chat"))
+
+                    Button {
+                        triggerHaptic(.light)
+                        isInGroupRoom = false
+                        pendingAttachments = []
+                        _ = store.createConversation(for: store.activePersona.id, activate: true)
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                            .foregroundStyle(PipiTokens.textPrimary)
+                    }
+                    .accessibilityLabel(s.newChat)
+                }
+            }
+        }
+    }
+
+    private var iosDirectChatStream: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                LazyVStack(spacing: PipiTokens.spacing16) {
+                    if let conv = store.activeConversation, !conv.messages.isEmpty {
+                        ForEach(conv.messages) { msg in
+                            PipiIOSRichMessageView(
+                                message: msg,
+                                persona: store.activePersona,
+                                strings: s,
+                                language: lang,
+                                onCopyText: copyToPasteboard,
+                                onSpeakText: { _ in showVoiceSheet = true },
+                                onPostAsTask: { content in
+                                    newTaskTitle = String(content.prefix(160))
+                                    showNewBoardTaskSheet = true
+                                },
+                                onHaptic: triggerHaptic
+                            )
+                            .id(msg.id)
+                        }
+
+                        if store.isGeneratingReply {
+                            PipiIOSLiveWorkingBanner(
+                                statusText: store.generatingStatusText ?? "",
+                                startedAt: replyStartedAt,
+                                strings: s
+                            )
+                            .id("live-working-banner")
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
+                        }
+                    } else {
+                        chatEmptyHero
+                    }
+                }
+                .padding(.horizontal, PipiTokens.spacing16)
+                .padding(.top, PipiTokens.spacing12)
+                .padding(.bottom, PipiTokens.spacing20)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: store.activeConversation?.messages.count ?? 0) { _, _ in
+                if let lastId = store.activeConversation?.messages.last?.id {
+                    withAnimation(.spring(response: 0.34, dampingFraction: 1.0)) {
+                        proxy.scrollTo(lastId, anchor: .bottom)
+                    }
+                }
+            }
+            .onChange(of: store.isGeneratingReply) { _, generating in
+                if generating {
+                    withAnimation(.spring(response: 0.32, dampingFraction: 1.0)) {
+                        proxy.scrollTo("live-working-banner", anchor: .bottom)
+                    }
+                }
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 8) {
+                    if pendingCount > 0 {
+                        Button {
+                            selectedTab = .tasks
+                            triggerHaptic(.light)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(PipiTokens.stateWarning).frame(width: 6, height: 6)
+                                Text(s.t("有 \(pendingCount) 项待你确认", "\(pendingCount) awaiting confirmation"))
+                                    .font(PipiTokens.fontCaption.weight(.medium))
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(PipiTokens.textMuted)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .pipiTactileCard(cornerRadius: PipiTokens.radiusControl)
+                        }
+                        .buttonStyle(PipiPressButtonStyle(pressedScale: 0.98))
+                    }
+
+                    iosFloatingComposer(
+                        text: $draftInput,
+                        placeholder: s.t("说出目标，交给 \(store.activePersona.name(lang))…", "Tell \(store.activePersona.name(lang)) your goal…"),
+                        isGenerating: store.isGeneratingReply,
+                        onSend: sendDirectMessage,
+                        onStop: {
+                            store.stopGenerating()
+                            triggerHaptic(.medium)
+                        }
+                    )
+                }
+                .padding(.horizontal, PipiTokens.spacing12)
+                .padding(.top, 6)
+                .padding(.bottom, 8)
+            }
+        }
+    }
+
+    private var chatEmptyHero: some View {
+        VStack(spacing: PipiTokens.spacing20) {
+            Spacer(minLength: 32)
+
+            PipiAvatarView(
+                engine: store.avatarEngine,
+                size: 86,
+                accentOverride: activeAccent,
+                personaAccent: store.activePersona.accent,
+                motif: PipiPersonaMotif.resolve(for: store.activePersona)
+            )
+
+            VStack(spacing: 6) {
+                Text(timeOfDayGreeting)
+                    .font(PipiTokens.fontTitle)
+                    .tracking(PipiTokens.trackingTitle)
+                    .foregroundStyle(PipiTokens.textPrimary)
+                Text(store.activePersona.greeting(lang))
+                    .font(PipiTokens.fontBody)
+                    .foregroundStyle(PipiTokens.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .lineSpacing(4)
+                    .padding(.horizontal, PipiTokens.spacing12)
+            }
+
+            VStack(spacing: 8) {
+                ForEach(store.activePersona.starterPrompts(lang).prefix(3), id: \.self) { prompt in
+                    Button {
+                        triggerHaptic(.light)
+                        replyStartedAt = Date()
+                        Task { await store.sendPersonalMessage(prompt) }
+                    } label: {
+                        HStack(spacing: 10) {
+                            Text(prompt)
+                                .font(PipiTokens.fontCaption)
+                                .foregroundStyle(PipiTokens.textPrimary)
+                                .multilineTextAlignment(.leading)
+                                .lineLimit(2)
+                            Spacer()
+                            Image(systemName: "arrow.up.right")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(PipiTokens.textMuted)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        .pipiTactileCard(cornerRadius: 14)
+                    }
+                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.98))
+                }
+            }
+        }
+    }
+
+    private func sendDirectMessage() {
+        let clean = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        let atts = pendingAttachments
+        guard !clean.isEmpty || !atts.isEmpty else { return }
+
+        var fullText = clean
+        let ocrNotes = atts.compactMap(\.textContent).filter { !$0.isEmpty }
+        if !ocrNotes.isEmpty {
+            let prefix = fullText.isEmpty ? s.t("请帮我查看这张图片：", "Please inspect this photo:") : fullText
+            fullText = "\(prefix)\n\n[\(s.t("图片识别文字", "Photo OCR"))]\n\(ocrNotes.joined(separator: "\n"))"
+        }
+
+        draftInput = ""
+        pendingAttachments = []
+        replyStartedAt = Date()
+        triggerHaptic(.light)
+        Task {
+            await store.sendPersonalMessage(fullText, attachments: atts)
+        }
+    }
+
+    private func iosGroupRoomStream(group: PipiGroupChat) -> some View {
+        let members = group.participantPersonaIds.compactMap { pid in store.personas.first(where: { $0.id == pid }) }
+        let msgs = group.messages(forTopic: group.effectiveActiveTopicId)
+
+        return ScrollView(showsIndicators: false) {
+            LazyVStack(spacing: PipiTokens.spacing12) {
+                if msgs.isEmpty {
+                    Text(s.t("点一下底部 @助手 即可让多位智能体协同完成任务。", "Tap @agent below to collaborate across assistants."))
+                        .font(PipiTokens.fontCaption)
+                        .foregroundStyle(PipiTokens.textMuted)
+                        .multilineTextAlignment(.center)
+                        .padding(.vertical, 48)
+                } else {
+                    ForEach(msgs) { msg in
+                        iosGroupMessageRow(msg)
+                    }
+                }
+            }
+            .padding(.horizontal, PipiTokens.spacing16)
+            .padding(.vertical, PipiTokens.spacing12)
+        }
+        .scrollDismissesKeyboard(.interactively)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            VStack(spacing: 6) {
+                if !members.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(members) { bot in
+                                Button {
+                                    let tag = "@\(bot.name(lang)) "
+                                    if !groupDraftInput.contains(tag) {
+                                        groupDraftInput = tag + groupDraftInput
+                                    }
+                                    triggerHaptic(.light)
+                                } label: {
+                                    Text("@\(bot.name(lang))")
+                                        .font(PipiTokens.fontMicro.weight(.medium))
+                                        .foregroundStyle(PipiTokens.textSecondary)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .pipiTactileCard(cornerRadius: PipiTokens.radiusPill)
+                                }
+                                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.95))
+                            }
+                        }
+                        .padding(.horizontal, PipiTokens.spacing12)
+                    }
+                }
+
+                iosFloatingComposer(
+                    text: $groupDraftInput,
+                    placeholder: s.t("在「\(group.title)」里发消息…", "Message \(group.title)…"),
+                    isGenerating: false,
+                    onSend: {
+                        let clean = groupDraftInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        groupDraftInput = ""
+                        triggerHaptic(.light)
+                        Task {
+                            await store.sendGroupMessage(clean, toGroupId: group.id, topicId: group.effectiveActiveTopicId)
+                        }
+                    },
+                    onStop: {}
+                )
+                .padding(.horizontal, PipiTokens.spacing12)
+            }
+            .padding(.bottom, 8)
+        }
+    }
+
+    private func iosGroupMessageRow(_ msg: PipiGroupMessage) -> some View {
+        let isUser: Bool = {
+            if case .user = msg.senderKind { return true }
+            return false
+        }()
+        if isUser {
+            return AnyView(
+                HStack {
+                    Spacer(minLength: 48)
+                    Text(msg.content)
+                        .font(PipiTokens.fontBody)
+                        .foregroundStyle(PipiTokens.userBubbleFg)
+                        .lineSpacing(4)
+                        .padding(.horizontal, 15)
+                        .padding(.vertical, 10)
+                        .background(PipiTokens.userBubbleBg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                }
+            )
+        }
+        let bot: PipiBotPersona? = {
+            if case .bot(let pid) = msg.senderKind {
+                return store.personas.first(where: { $0.id == pid })
+            }
+            return nil
+        }()
+        let synthetic = PipiChatMessage(id: msg.id, role: .assistant, content: msg.content, createdAt: msg.createdAt)
+        return AnyView(
+            PipiIOSRichMessageView(
+                message: synthetic,
+                persona: bot ?? store.activePersona,
+                strings: s,
+                language: lang,
+                onCopyText: copyToPasteboard,
+                onSpeakText: { _ in showVoiceSheet = true },
+                onPostAsTask: { content in
+                    newTaskTitle = String(content.prefix(160))
+                    showNewBoardTaskSheet = true
+                },
+                onHaptic: triggerHaptic
+            )
+        )
+    }
+
+    /// Frosted Liquid-Glass Tactile Composer with Photo Thumbnail Preview Strip
+    private func iosFloatingComposer(
+        text: Binding<String>,
+        placeholder: String,
+        isGenerating: Bool,
+        onSend: @escaping () -> Void,
+        onStop: @escaping () -> Void
+    ) -> some View {
+        let canSend = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !pendingAttachments.isEmpty
+
+        return VStack(alignment: .leading, spacing: 6) {
+            if !pendingAttachments.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(pendingAttachments) { att in
+                            ZStack(alignment: .topTrailing) {
+                                PipiIOSAttachmentThumbnail(attachment: att, size: 58)
+                                Button {
+                                    withAnimation(.spring(response: 0.25, dampingFraction: 1.0)) {
+                                        pendingAttachments.removeAll { $0.id == att.id }
+                                    }
+                                    triggerHaptic(.light)
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(PipiTokens.textPrimary)
+                                        .background(Circle().fill(PipiTokens.bgCanvas))
+                                }
+                                .offset(x: 4, y: -4)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.top, 4)
+                }
+            }
+
+            HStack(alignment: .bottom, spacing: 8) {
+                #if canImport(PhotosUI)
+                let ocrBusy = isRunningVisionOCR
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
+                    Image(systemName: ocrBusy ? "viewfinder.circle.fill" : "photo.on.rectangle.angled")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(ocrBusy ? PipiTokens.soulPrimary : PipiTokens.textSecondary)
+                        .frame(width: 34, height: 34)
+                        .background(PipiTokens.bgSurface, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .padding(.bottom, 2)
+                .accessibilityLabel(s.t("添加图片识图", "Attach photo"))
+                #endif
+
+                TextField(placeholder, text: text, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .font(PipiTokens.fontBody)
+                    .foregroundStyle(PipiTokens.textPrimary)
+                    .lineLimit(1...5)
+                    .padding(.vertical, 8)
+
+                if isGenerating {
+                    Button(action: onStop) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(PipiTokens.textInverse)
+                            .frame(width: 34, height: 34)
+                            .background(PipiTokens.soulPrimary, in: Circle())
+                    }
+                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
+                    .padding(.bottom, 2)
+                } else if canSend {
+                    Button(action: onSend) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(PipiTokens.textInverse)
+                            .frame(width: 34, height: 34)
+                            .background(PipiTokens.soulPrimary, in: Circle())
+                    }
+                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
+                    .padding(.bottom, 2)
+                } else {
+                    Button {
+                        triggerHaptic(.medium)
+                        showVoiceSheet = true
+                    } label: {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 15, weight: .medium))
+                            .foregroundStyle(PipiTokens.textInverse)
+                            .frame(width: 34, height: 34)
+                            .background(PipiTokens.soulPrimary, in: Circle())
+                    }
+                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
+                    .padding(.bottom, 2)
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .pipiLiquidGlassChrome(cornerRadius: 24)
+    }
+
+    // MARK: - 3. Tab 2: Global Multi-Device Overview (一屏看全局)
+
+    private var globalOverviewNavigationTab: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: PipiTokens.spacing20) {
+                    // 1. Glanceable 2x2 Global Status Grid
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        globalMetricTile(
+                            icon: "desktopcomputer",
+                            title: s.t("在线设备", "Devices"),
+                            value: store.accountClient.isSignedIn
+                                ? "\(onlineDevices.count)/\(store.accountClient.devices.count)"
+                                : s.t("未登录", "Sign in"),
+                            tint: onlineDevices.isEmpty ? PipiTokens.textMuted : PipiTokens.stateSuccess
+                        ) {
+                            showFleetSheet = true
+                            triggerHaptic(.light)
+                        }
+
+                        globalMetricTile(
+                            icon: "bell.badge",
+                            title: s.t("待你确认", "Needs You"),
+                            value: "\(pendingCount)",
+                            tint: pendingCount > 0 ? PipiTokens.stateWarning : PipiTokens.textMuted
+                        ) {
+                            triggerHaptic(.light)
+                        }
+
+                        globalMetricTile(
+                            icon: "bolt.horizontal.circle",
+                            title: s.t("进行中任务", "Active"),
+                            value: "\(activeTasksCount)",
+                            tint: activeTasksCount > 0 ? PipiTokens.soulPrimary : PipiTokens.textMuted
+                        ) {
+                            showNewBoardTaskSheet = true
+                            triggerHaptic(.light)
+                        }
+
+                        globalMetricTile(
+                            icon: "platter.filled.top.iphone",
+                            title: s.t("灵动岛", "Dynamic Island"),
+                            value: liveActivityCoordinator.isActive ? s.t("运行中", "Live") : s.t("点按开启", "Start"),
+                            tint: liveActivityCoordinator.isActive ? PipiTokens.stateSuccess : PipiTokens.textSecondary
+                        ) {
+                            let snap = PipiIOSWidgetBridge.sharedWidgetSnapshot(from: store)
+                            liveActivityCoordinator.togglePinned(
+                                snapshot: snap,
+                                accountLabel: store.accountClient.currentUser?.displayName ?? "PiPiBot"
+                            )
+                            triggerHaptic(.medium)
+                        }
+                    }
+
+                    // 2. Pending Swipe Deck (only shown when items need approval)
+                    if !store.pendingDecisions.isEmpty {
+                        NeedsYouSwipeDeckView(store: store, onHaptic: triggerHaptic)
+                            .padding(.horizontal, -PipiTokens.spacing16)
+                    }
+
+                    // 3. Multi-Device Control Center (One-screen visibility of Mac / Cloud / Linux)
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(s.t("我的多端设备", "My Devices"))
+                                .font(PipiTokens.fontHeadline)
+                                .foregroundStyle(PipiTokens.textPrimary)
+                            Spacer()
+                            Button(store.accountClient.isSignedIn ? s.t("任务派发", "Dispatch") : s.t("登录账号", "Sign in")) {
+                                showFleetSheet = true
+                                triggerHaptic(.light)
+                            }
+                            .font(PipiTokens.fontCaption.weight(.medium))
+                            .foregroundStyle(PipiTokens.textSecondary)
+                        }
+
+                        if !store.accountClient.isSignedIn {
+                            Button {
+                                showFleetSheet = true
+                                triggerHaptic(.light)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    Image(systemName: "icloud.and.arrow.up")
+                                        .font(.system(size: 18, weight: .medium))
+                                        .foregroundStyle(PipiTokens.textPrimary)
+                                        .frame(width: 36, height: 36)
+                                        .background(PipiTokens.bgSurface, in: Circle())
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(s.t("连接 pipibot.jimizhou.com", "Connect pipibot.jimizhou.com"))
+                                            .font(PipiTokens.fontSubheadline.weight(.medium))
+                                            .foregroundStyle(PipiTokens.textPrimary)
+                                        Text(s.t("一屏查看并控制你的 Mac 与云端设备", "View and control your Mac and cloud devices"))
+                                            .font(PipiTokens.fontCaption)
+                                            .foregroundStyle(PipiTokens.textSecondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(PipiTokens.textMuted)
+                                }
+                                .padding(14)
+                                .pipiTactileCard(cornerRadius: 16)
+                            }
+                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.98))
+                        } else if store.accountClient.devices.isEmpty {
+                            Text(s.t("尚未绑定设备，在 Mac 端登录同一账号即可自动出现。", "Sign in with the same account on your Mac to see it here."))
+                                .font(PipiTokens.fontCaption)
+                                .foregroundStyle(PipiTokens.textSecondary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .pipiTactileCard(cornerRadius: 16)
+                        } else {
+                            VStack(spacing: 0) {
+                                ForEach(Array(store.accountClient.devices.enumerated()), id: \.element.id) { idx, dev in
+                                    if idx > 0 {
+                                        Rectangle().fill(PipiTokens.borderSubtle).frame(height: 1).padding(.leading, 52)
+                                    }
+                                    Button {
+                                        showFleetSheet = true
+                                        triggerHaptic(.light)
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: deviceIcon(for: dev.platform))
+                                                .font(.system(size: 15, weight: .medium))
+                                                .foregroundStyle(dev.isOnline ? PipiTokens.textPrimary : PipiTokens.textMuted)
+                                                .frame(width: 32, height: 32)
+                                                .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                HStack(spacing: 6) {
+                                                    Text(dev.name)
+                                                        .font(PipiTokens.fontSubheadline.weight(.medium))
+                                                        .foregroundStyle(PipiTokens.textPrimary)
+                                                        .lineLimit(1)
+                                                    Circle()
+                                                        .fill(dev.isOnline ? PipiTokens.stateSuccess : PipiTokens.textMuted)
+                                                        .frame(width: 6, height: 6)
+                                                }
+                                                Text(
+                                                    dev.capabilities.isEmpty
+                                                        ? dev.platform
+                                                        : dev.capabilities.prefix(3).joined(separator: " · ")
+                                                )
+                                                .font(PipiTokens.fontMicro)
+                                                .foregroundStyle(PipiTokens.textMuted)
+                                                .lineLimit(1)
+                                            }
+                                            Spacer()
+                                            Text(dev.isOnline ? s.t("在线", "Online") : s.t("离线", "Offline"))
+                                                .font(PipiTokens.fontMicro.weight(.medium))
+                                                .foregroundStyle(dev.isOnline ? PipiTokens.stateSuccess : PipiTokens.textMuted)
+                                            Image(systemName: "chevron.right")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(PipiTokens.textMuted)
+                                        }
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 11)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .pipiTactileCard(cornerRadius: 16)
+                        }
+                    }
+
+                    // 4. Active Tasks Quick List
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text(s.t("近期任务", "Tasks"))
+                                .font(PipiTokens.fontHeadline)
+                                .foregroundStyle(PipiTokens.textPrimary)
+                            Spacer()
+                            Button {
+                                newTaskTitle = ""
+                                showNewBoardTaskSheet = true
+                                triggerHaptic(.light)
+                            } label: {
+                                Label(s.t("新建", "New"), systemImage: "plus")
+                                    .font(PipiTokens.fontCaption.weight(.medium))
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                            }
+                        }
+
+                        let visibleTasks = store.boardThreads.filter { $0.status != .cancelled }.prefix(8)
+                        if visibleTasks.isEmpty {
+                            HStack {
+                                Text(s.t("暂无进行中的任务", "No active tasks"))
+                                    .font(PipiTokens.fontCaption)
+                                    .foregroundStyle(PipiTokens.textSecondary)
+                                Spacer()
+                                Button(s.t("新建任务", "New task")) {
+                                    newTaskTitle = ""
+                                    showNewBoardTaskSheet = true
+                                }
+                                .font(PipiTokens.fontCaption.weight(.medium))
+                                .foregroundStyle(PipiTokens.textPrimary)
+                            }
+                            .padding(14)
+                            .pipiTactileCard(cornerRadius: 16)
+                        } else {
+                            VStack(spacing: 10) {
+                                ForEach(Array(visibleTasks)) { thread in
+                                    compactTaskCard(thread)
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, PipiTokens.spacing16)
+                .padding(.vertical, PipiTokens.spacing12)
+            }
+            .refreshable {
+                await store.accountClient.refreshProfile()
+                PipiIOSWidgetBridge.syncWidgetsAndLiveActivity(from: store)
+                triggerHaptic(.light)
+            }
+            .background(PipiTokens.bgWindowTray.ignoresSafeArea())
+            .navigationTitle(PipiIOSTab.tasks.title(s))
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        newTaskTitle = ""
+                        showNewBoardTaskSheet = true
+                        triggerHaptic(.light)
+                    } label: {
+                        Image(systemName: "plus")
+                            .foregroundStyle(PipiTokens.textPrimary)
+                    }
+                    .accessibilityLabel(s.t("新建任务", "New task"))
+                }
+            }
+        }
+    }
+
+    private func globalMetricTile(
+        icon: String,
+        title: String,
+        value: String,
+        tint: Color,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(tint)
+                    Spacer()
+                    Circle()
+                        .fill(tint)
+                        .frame(width: 6, height: 6)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(value)
+                        .font(PipiTokens.fontTitle.monospacedDigit())
+                        .foregroundStyle(PipiTokens.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                    Text(title)
+                        .font(PipiTokens.fontMicro)
+                        .foregroundStyle(PipiTokens.textSecondary)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .pipiTactileCard(cornerRadius: 16)
+        }
+        .buttonStyle(PipiPressButtonStyle(pressedScale: 0.97))
+    }
+
+    private func compactTaskCard(_ thread: PipiBoardThread) -> some View {
+        let ownerActor = PipiBoardActorRef(id: "human:ios", name: s.t("我", "Owner"), kind: .human)
+        let dotColor: Color = {
+            switch thread.status {
+            case .claimed: return PipiTokens.soulPrimary
+            case .needsYou, .blocked: return PipiTokens.stateWarning
+            case .done: return PipiTokens.stateSuccess
+            default: return PipiTokens.textMuted
+            }
+        }()
+
+        return HStack(spacing: 12) {
+            Circle().fill(dotColor).frame(width: 7, height: 7)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(thread.title)
+                    .font(PipiTokens.fontSubheadline)
+                    .foregroundStyle(PipiTokens.textPrimary)
+                    .lineLimit(2)
+                if let claim = thread.claim, thread.status == .claimed {
+                    Text(s.t("\(claim.actor.name) 执行中", "\(claim.actor.name) working"))
+                        .font(PipiTokens.fontMicro)
+                        .foregroundStyle(PipiTokens.textMuted)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            if thread.status != .done {
+                Button {
+                    _ = store.completeBoardTask(
+                        threadId: thread.id,
+                        actor: thread.claim?.actor ?? ownerActor,
+                        summary: s.t("已在 iPhone 确认完成。", "Completed from iPhone."),
+                        leaseToken: thread.claim?.leaseToken
+                    )
+                    PipiIOSWidgetBridge.syncWidgetsAndLiveActivity(from: store)
+                    triggerHaptic(.success)
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PipiTokens.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .background(PipiTokens.bgSurface, in: Circle())
+                        .overlay(Circle().strokeBorder(PipiTokens.borderSubtle, lineWidth: 1))
+                }
+                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.92))
+            }
+        }
+        .padding(14)
+        .pipiTactileCard(cornerRadius: 16)
+    }
+
+    // MARK: - 4. Tab 3: Minimal Apple-Native Agents Gallery
+
+    private var agentsNavigationTab: some View {
+        NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    ForEach(store.personas) { persona in
+                        let isSelected = store.activePersona.id == persona.id
+                        Button {
+                            store.selectPersona(persona.id)
+                            isInGroupRoom = false
+                            selectedTab = .chat
+                            triggerHaptic(.light)
+                        } label: {
+                            HStack(spacing: 12) {
+                                PipiBotPersonaGlyph(persona: persona, size: 42, isSelected: isSelected)
+
+                                VStack(alignment: .leading, spacing: 3) {
+                                    HStack(spacing: 6) {
+                                        Text(persona.name(lang))
+                                            .font(PipiTokens.fontHeadline)
+                                            .foregroundStyle(PipiTokens.textPrimary)
+                                        if isSelected {
+                                            Circle()
+                                                .fill(PipiTokens.stateSuccess)
+                                                .frame(width: 6, height: 6)
+                                        }
+                                    }
+                                    Text(persona.role(lang))
+                                        .font(PipiTokens.fontCaption)
+                                        .foregroundStyle(PipiTokens.textSecondary)
+                                        .lineLimit(2)
+                                }
+
+                                Spacer(minLength: 6)
+
+                                Button {
+                                    store.selectPersona(persona.id)
+                                    triggerHaptic(.medium)
+                                    showVoiceSheet = true
+                                } label: {
+                                    Image(systemName: "waveform")
+                                        .font(.system(size: 14, weight: .medium))
+                                        .foregroundStyle(PipiTokens.textPrimary)
+                                        .frame(width: 36, height: 36)
+                                        .background(PipiTokens.bgSurface, in: Circle())
+                                        .overlay(Circle().strokeBorder(PipiTokens.borderSubtle, lineWidth: 1))
+                                }
+                                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.92))
+                                .accessibilityLabel(s.t("语音聊", "Voice"))
+                            }
+                            .padding(14)
+                            .pipiTactileCard(cornerRadius: 16)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(PipiPressButtonStyle(pressedScale: 0.985))
+                        .contextMenu {
+                            Button {
+                                store.selectPersona(persona.id)
+                                isInGroupRoom = false
+                                selectedTab = .chat
+                            } label: {
+                                Label(s.t("发消息", "Chat"), systemImage: "bubble.left")
+                            }
+                            Button {
+                                store.selectPersona(persona.id)
+                                showVoiceSheet = true
+                            } label: {
+                                Label(s.t("语音对话", "Voice chat"), systemImage: "waveform")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, PipiTokens.spacing16)
+                .padding(.vertical, PipiTokens.spacing12)
+            }
+            .background(PipiTokens.bgWindowTray.ignoresSafeArea())
+            .navigationTitle(PipiIOSTab.bots.title(s))
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showAddBotSheet = true
+                        triggerHaptic(.light)
+                    } label: {
+                        Image(systemName: "plus")
+                            .foregroundStyle(PipiTokens.textPrimary)
+                    }
+                    .accessibilityLabel(s.newBot)
+                }
+            }
+        }
+    }
+
+    // MARK: - 5. Tab 4: Apple-Native .insetGrouped Settings (Exact Parity with Slimmed macOS)
+
+    private var settingsNavigationTab: some View {
+        NavigationStack {
+            Form {
+                // 1. Account & Multi-Device Sync
+                Section(s.t("账号与设备", "Account & Devices")) {
+                    Button {
+                        showFleetSheet = true
+                        triggerHaptic(.light)
+                    } label: {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(store.accountClient.currentUser?.email ?? store.accountClient.currentUser?.displayName ?? s.t("登录 PiPiBot 账号", "Sign in to PiPiBot"))
+                                    .font(PipiTokens.fontSubheadline)
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                Text(
+                                    store.accountClient.isSignedIn
+                                        ? s.t("\(onlineDevices.count)/\(store.accountClient.devices.count) 台设备在线", "\(onlineDevices.count)/\(store.accountClient.devices.count) devices online")
+                                        : s.t("连接你的 Mac 与云端设备", "Connect your Mac and cloud devices")
+                                )
+                                .font(PipiTokens.fontCaption)
+                                .foregroundStyle(PipiTokens.textSecondary)
+                            }
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(PipiTokens.textMuted)
+                        }
+                    }
+                }
+
+                // 2. AI Model
+                Section(s.t("AI 模型", "AI Model")) {
+                    Button {
+                        showAddModelSheet = true
+                        triggerHaptic(.light)
+                    } label: {
+                        HStack {
+                            Text(s.t("默认模型", "Default Model"))
+                                .foregroundStyle(PipiTokens.textPrimary)
+                            Spacer()
+                            Text(store.hasConfiguredEngine ? store.activeEngineDisplayLabel() : s.t("未配置", "Not configured"))
+                                .font(PipiTokens.fontCaption)
+                                .foregroundStyle(PipiTokens.textSecondary)
+                                .lineLimit(1)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(PipiTokens.textMuted)
+                        }
+                    }
+                }
+
+                // 3. Appearance & Language
+                Section(s.t("外观与语言", "Appearance & Language")) {
+                    Picker(s.appearanceSectionTitle, selection: Binding(
+                        get: { store.themeMode },
+                        set: { store.setThemeMode($0) }
+                    )) {
+                        ForEach(PipiThemeMode.allCases) { mode in
+                            Text(mode.localizedLabel(lang)).tag(mode)
+                        }
+                    }
+
+                    Picker(s.languageSectionTitle, selection: Binding(
+                        get: { store.language },
+                        set: { store.setLanguage($0) }
+                    )) {
+                        ForEach(PipiAppLanguage.allCases) { option in
+                            Text(option.displayName(in: lang)).tag(option)
+                        }
+                    }
+                }
+
+                // 4. Dynamic Island, Lock Screen & Home Screen Widgets
+                Section {
+                    Toggle(s.t("执行任务时自动展示灵动岛", "Auto-show Dynamic Island"), isOn: Binding(
+                        get: { liveActivityCoordinator.autoShowOnActivity },
+                        set: { liveActivityCoordinator.autoShowOnActivity = $0 }
+                    ))
+
+                    Button {
+                        let snap = PipiIOSWidgetBridge.sharedWidgetSnapshot(from: store)
+                        liveActivityCoordinator.togglePinned(
+                            snapshot: snap,
+                            accountLabel: store.accountClient.currentUser?.displayName ?? "PiPiBot"
+                        )
+                        triggerHaptic(.medium)
+                    } label: {
+                        HStack {
+                            Text(liveActivityCoordinator.isActive ? s.t("关闭当前灵动岛", "End Live Activity") : s.t("立即固定到灵动岛与锁屏", "Pin to Dynamic Island"))
+                                .foregroundStyle(PipiTokens.textPrimary)
+                            Spacer()
+                            Circle()
+                                .fill(liveActivityCoordinator.isActive ? PipiTokens.stateSuccess : PipiTokens.textMuted)
+                                .frame(width: 7, height: 7)
+                        }
+                    }
+                } header: {
+                    Text(s.t("灵动岛与小组件", "Dynamic Island & Widgets"))
+                } footer: {
+                    Text(s.t("长按主屏幕或锁屏即可添加 PiPiBot 桌面与锁屏小组件，随时一屏查看在线设备与待确认事项。", "Long-press your Home Screen or Lock Screen to add PiPiBot widgets for instant status."))
+                }
+
+                // 5. Privacy & Data
+                Section(s.t("隐私与数据", "Privacy & Data")) {
+                    Toggle(s.memoryEnabledTitle, isOn: Binding(
+                        get: { store.memoryEnabled },
+                        set: {
+                            store.memoryEnabled = $0
+                            store.saveResidentState()
+                        }
+                    ))
+
+                    TextField(
+                        s.t("个人背景与偏好（供助手参考）", "Personal preferences"),
+                        text: Binding(
+                            get: { store.personalProfileNote },
+                            set: { store.setPersonalProfileNote($0) }
+                        ),
+                        axis: .vertical
+                    )
+                    .lineLimit(2...4)
+
+                    Button(s.clearAllChatsTitle, role: .destructive) {
+                        showClearChatsConfirm = true
+                    }
+                }
+            }
+            #if os(iOS)
+            .listStyle(.insetGrouped)
+            #endif
+            .navigationTitle(PipiIOSTab.settings.title(s))
+            .confirmationDialog(s.clearAllChatsConfirmTitle, isPresented: $showClearChatsConfirm, titleVisibility: .visible) {
+                Button(s.clearNow, role: .destructive) {
+                    store.clearAllConversations()
+                    triggerHaptic(.success)
+                }
+                Button(s.cancel, role: .cancel) {}
+            }
+        }
+    }
+
+    // MARK: - 6. Serene First-Launch Onboarding
 
     private var iosOnboardingView: some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: PipiTokens.spacing24) {
                 Spacer(minLength: 44)
 
-                PipiAvatarView(engine: store.avatarEngine, size: 104, accentOverride: activeAccent)
+                PipiAvatarView(engine: store.avatarEngine, size: 100, accentOverride: activeAccent)
 
-                VStack(spacing: PipiTokens.spacing8) {
+                VStack(spacing: 8) {
                     Text(s.onboardingWelcomeTitle)
                         .font(PipiTokens.fontHero)
                         .foregroundStyle(PipiTokens.textPrimary)
-                    Text(s.t("常驻你设备的私人 AI 伙伴，随时对话、语音和推进任务。", "Your private personal AI companion for chat, voice, and real work."))
+                    Text(s.t("常驻你设备的私人 AI 伙伴，随时对话、语音、控制多端设备。", "Your private AI companion for chat, voice, and multi-device control."))
                         .font(PipiTokens.fontBody)
                         .foregroundStyle(PipiTokens.textSecondary)
                         .multilineTextAlignment(.center)
-                        .lineSpacing(4)
                 }
 
                 VStack(alignment: .leading, spacing: PipiTokens.spacing12) {
                     iosModelFormFields
                 }
                 .padding(PipiTokens.spacing20)
-                .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .stroke(PipiTokens.sheetBorder, lineWidth: 1)
-                )
+                .pipiTactileCard(cornerRadius: 20)
 
-                VStack(spacing: PipiTokens.spacing12) {
+                VStack(spacing: 12) {
                     Button {
                         let cfg = PipiLLMProviderConfig(
                             name: modelPreset.displayName,
@@ -330,7 +1314,7 @@ public struct PipiIOSCompanionRootView: View {
                         triggerHaptic(.success)
                     } label: {
                         Text(s.onboardingStartChatting)
-                            .font(PipiTokens.fontSubheadline)
+                            .font(PipiTokens.fontSubheadline.weight(.medium))
                             .foregroundStyle(PipiTokens.textInverse)
                             .frame(maxWidth: .infinity)
                             .frame(height: 50)
@@ -350,1470 +1334,89 @@ public struct PipiIOSCompanionRootView: View {
             .padding(.horizontal, PipiTokens.spacing24)
             .padding(.bottom, PipiTokens.spacing32)
         }
+        .background(PipiTokens.bgCanvas.ignoresSafeArea())
     }
 
-    // MARK: - 2. Main Consumer Shell (Single Calm Top Bar + Floating Pill Dock)
+    // MARK: - 7. Clean Native Sheets
 
-    private var mainConsumerShell: some View {
-        ZStack(alignment: .bottom) {
-            VStack(spacing: 0) {
-                minimalTopBar
-                    .padding(.horizontal, PipiTokens.spacing16)
-                    .padding(.top, 6)
-                    .padding(.bottom, 8)
-
-                Group {
-                    switch selectedTab {
-                    case .chat:
-                        chatExperienceView
-                    case .tasks:
-                        tasksAndBoardView
-                    case .bots:
-                        companionsGalleryView
-                    case .settings:
-                        consumerProfileSettingsView
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-
-            // Floating Translucent Capsule Navigation Dock (Muse / Apple iOS Fluid craft)
-            floatingTabDock
-                .padding(.horizontal, 24)
-                .padding(.bottom, 10)
-        }
-    }
-
-    private var minimalTopBar: some View {
-        HStack(spacing: PipiTokens.spacing8) {
-            if selectedTab == .chat {
-                // Left: Borderless Apple-native Threads & Rooms Trigger
-                Button {
-                    triggerHaptic(.light)
-                    showThreadsDrawer = true
-                } label: {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 17, weight: .regular))
-                        .foregroundStyle(PipiTokens.textPrimary)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Circle())
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
-                .accessibilityLabel(s.t("对话与群聊列表", "Conversations and rooms"))
-
-                Spacer(minLength: 4)
-
-                // Center: Borderless Companion Title & Subtle Chevron
-                Button {
-                    triggerHaptic(.light)
-                    if isInGroupRoom {
-                        showThreadsDrawer = true
-                    } else {
-                        showBotSwitcher = true
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isInGroupRoom, let grp = activeGroup {
-                            Image(systemName: "person.2")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(PipiTokens.textSecondary)
-                            Text(grp.title)
-                                .font(PipiTokens.fontHeadline)
-                                .tracking(PipiTokens.trackingHeadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                                .lineLimit(1)
-                        } else {
-                            PipiBotPersonaGlyph(persona: store.activePersona, size: 20, isSelected: true)
-                            Text(store.activePersona.name(lang))
-                                .font(PipiTokens.fontHeadline)
-                                .tracking(PipiTokens.trackingHeadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                                .lineLimit(1)
-                        }
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(PipiTokens.textMuted)
-                    }
-                    .padding(.horizontal, 10)
-                    .frame(height: 36)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-
-                Spacer(minLength: 4)
-
-                // Right: Borderless Voice Mode + Quick New Chat
-                HStack(spacing: 2) {
-                    Button {
-                        triggerHaptic(.medium)
-                        showVoiceSheet = true
-                    } label: {
-                        Image(systemName: "waveform")
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(store.isVoiceCallActive ? PipiTokens.stateSuccess : PipiTokens.textPrimary)
-                            .frame(width: 36, height: 36)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
-                    .accessibilityLabel(s.t("语音伴随模式", "Voice companion"))
-
-                    Button {
-                        triggerHaptic(.light)
-                        isInGroupRoom = false
-                        _ = store.createConversation(for: store.activePersona.id, activate: true)
-                    } label: {
-                        Image(systemName: "square.and.pencil")
-                            .font(.system(size: 16, weight: .regular))
-                            .foregroundStyle(PipiTokens.textPrimary)
-                            .frame(width: 36, height: 36)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
-                    .accessibilityLabel(s.newChat)
-                }
-            } else {
-                // Clean Editorial Title for Tasks / Agents / Me
-                Text(selectedTab.title(s))
-                    .font(PipiTokens.fontTitle)
-                    .tracking(PipiTokens.trackingTitle)
-                    .foregroundStyle(PipiTokens.textPrimary)
-
-                Spacer()
-
-                if selectedTab == .tasks {
-                    Button { showFleetSheet = true } label: {
-                        Image(systemName: "desktopcomputer")
-                            .foregroundStyle(PipiTokens.textPrimary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.94))
-                    .accessibilityLabel(s.t("跨设备任务", "Shared tasks"))
-                    Button {
-                        triggerHaptic(.light)
-                        newTaskTitle = ""
-                        newTaskChannel = boardChannelFilter ?? "inbox"
-                        newTaskPriority = .normal
-                        showNewBoardTaskSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(PipiTokens.textInverse)
-                            .frame(width: 32, height: 32)
-                            .background(PipiTokens.soulPrimary, in: Circle())
-                    }
-                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.92))
-                    .accessibilityLabel(s.t("新建任务", "New task"))
-                } else if selectedTab == .bots {
-                    Button {
-                        triggerHaptic(.light)
-                        showAddBotSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(PipiTokens.textInverse)
-                            .frame(width: 32, height: 32)
-                            .background(PipiTokens.soulPrimary, in: Circle())
-                    }
-                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.92))
-                    .accessibilityLabel(s.t("发现或新建伙伴", "Add companion"))
-                }
-            }
-        }
-        .frame(height: 40)
-    }
-
-    private var floatingTabDock: some View {
-        HStack(spacing: 4) {
-            ForEach(PipiIOSTab.allCases) { tab in
-                let isSelected = selectedTab == tab
-                Button {
-                    withAnimation(PipiMotion.press) {
-                        selectedTab = tab
-                    }
-                    triggerHaptic(.light)
-                } label: {
-                    HStack(spacing: 5) {
-                        ZStack(alignment: .topTrailing) {
-                            Image(systemName: isSelected ? tab.selectedIconName : tab.iconName)
-                                .font(.system(size: 15, weight: isSelected ? .medium : .regular))
-                                .foregroundStyle(isSelected ? PipiTokens.textPrimary : PipiTokens.textMuted)
-
-                            if tab == .tasks && totalPendingAttentionCount > 0 {
-                                Circle()
-                                    .fill(PipiTokens.stateWarning)
-                                    .frame(width: 6, height: 6)
-                                    .offset(x: 4, y: -2)
-                            }
-                        }
-
-                        if isSelected {
-                            Text(tab.title(s))
-                                .font(PipiTokens.fontCaption.weight(.medium))
-                                .foregroundStyle(PipiTokens.textPrimary)
-                                .lineLimit(1)
+    private var iosAddModelSheet: some View {
+        NavigationStack {
+            Form {
+                Section(s.t("模型服务", "Provider")) {
+                    Picker(s.providerPreset, selection: $modelPreset) {
+                        ForEach(PipiLLMProviderKind.allCases) { kind in
+                            Text(kind.localizedName(lang)).tag(kind)
                         }
                     }
-                    .padding(.horizontal, isSelected ? 15 : 13)
-                    .frame(height: 36)
-                    .background(
-                        isSelected ? PipiTokens.bgSurfaceHover : Color.clear,
-                        in: Capsule()
-                    )
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.94))
-                .accessibilityLabel(tab.title(s))
-            }
-        }
-        .padding(4)
-        .pipiLiquidGlassCapsule()
-    }
-
-    // MARK: - 3. Tab 1: Chat-First Minimalist Home (Linger x Grok Bot x Muse)
-
-    private var chatExperienceView: some View {
-        VStack(spacing: 0) {
-            if isInGroupRoom, let group = activeGroup {
-                iosGroupRoomStream(group: group)
-            } else {
-                iosDirectChatStream
-            }
-        }
-        // Leave comfortable room for the floating capsule dock below
-        .padding(.bottom, 64)
-    }
-
-    private var iosDirectChatStream: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: PipiTokens.spacing16) {
-                        if let conv = store.activeConversation, !conv.messages.isEmpty {
-                            ForEach(conv.messages) { msg in
-                                iosDirectMessageRow(msg)
-                                    .id(msg.id)
-                            }
-                            if store.isGeneratingReply, let status = store.generatingStatusText, !status.isEmpty {
-                                HStack(spacing: 8) {
-                                    PipiDotIndicator(vitality: .busy, color: PipiTokens.textMuted, size: 6)
-                                    Text(status)
-                                        .font(PipiTokens.fontCaption)
-                                        .foregroundStyle(PipiTokens.textMuted)
-                                        .lineLimit(2)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 4)
-                                .padding(.top, 2)
-                            }
-                        } else {
-                            // Grok Bot x Muse Serene Empty Home
-                            VStack(spacing: PipiTokens.spacing20) {
-                                Spacer(minLength: 28)
-
-                                PipiAvatarView(
-                                    engine: store.avatarEngine,
-                                    size: 88,
-                                    accentOverride: activeAccent,
-                                    personaAccent: store.activePersona.accent,
-                                    motif: PipiPersonaMotif.resolve(for: store.activePersona)
-                                )
-
-                                VStack(spacing: 6) {
-                                    Text(timeOfDayGreeting)
-                                        .font(PipiTokens.fontTitle)
-                                        .foregroundStyle(PipiTokens.textPrimary)
-                                    Text(store.activePersona.greeting(lang))
-                                        .font(PipiTokens.fontBody)
-                                        .foregroundStyle(PipiTokens.textSecondary)
-                                        .multilineTextAlignment(.center)
-                                        .lineSpacing(4)
-                                        .padding(.horizontal, PipiTokens.spacing12)
-                                }
-
-                                VStack(spacing: 8) {
-                                    ForEach(store.activePersona.starterPrompts(lang).prefix(3), id: \.self) { prompt in
-                                        Button {
-                                            triggerHaptic(.light)
-                                            Task { await store.sendPersonalMessage(prompt) }
-                                        } label: {
-                                            HStack(spacing: 10) {
-                                                Text(prompt)
-                                                    .font(PipiTokens.fontCaption)
-                                                    .foregroundStyle(PipiTokens.textPrimary)
-                                                    .multilineTextAlignment(.leading)
-                                                    .lineLimit(2)
-                                                Spacer()
-                                                Image(systemName: "arrow.up.right")
-                                                    .font(.system(size: 11, weight: .medium))
-                                                    .foregroundStyle(PipiTokens.textMuted)
-                                            }
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 12)
-                                            .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                    .stroke(PipiTokens.sheetBorder, lineWidth: 1)
-                                            )
-                                        }
-                                        .buttonStyle(PipiPressButtonStyle(pressedScale: 0.98))
-                                    }
-                                }
-                                .padding(.top, 4)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, PipiTokens.spacing16)
-                    .padding(.top, PipiTokens.spacing8)
-                    .padding(.bottom, PipiTokens.spacing16)
-                }
-                .onChange(of: store.activeConversation?.messages.count ?? 0) { _, _ in
-                    if let lastId = store.activeConversation?.messages.last?.id {
-                        withAnimation(PipiMotion.open) {
-                            proxy.scrollTo(lastId, anchor: .bottom)
-                        }
-                    }
-                }
-            }
-
-            if store.pendingDecisions.count > 0 {
-                Button {
-                    selectedTab = .tasks
-                    tasksSegment = 0
-                } label: {
-                    HStack(spacing: PipiTokens.spacing8) {
-                        Circle()
-                            .fill(PipiTokens.stateWarning)
-                            .frame(width: 6, height: 6)
-                        Text(s.t("有 \(store.pendingDecisions.count) 项待你确认", "\(store.pendingDecisions.count) awaiting your confirmation"))
-                            .font(PipiTokens.fontCaption.weight(.medium))
-                            .foregroundStyle(PipiTokens.textPrimary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(PipiTokens.textMuted)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                        RoundedRectangle(cornerRadius: PipiTokens.radiusControl, style: .continuous)
-                            .fill(PipiTokens.bgSurface)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: PipiTokens.radiusControl, style: .continuous)
-                            .strokeBorder(PipiTokens.borderSubtle, lineWidth: 1)
-                    )
-                    .shadow(color: PipiTokens.shadowAmbient, radius: 3, y: 1)
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.98))
-                .padding(.horizontal, PipiTokens.spacing12)
-                .padding(.bottom, 4)
-            }
-
-            iosFloatingComposer(
-                text: $draftInput,
-                placeholder: s.t("说出目标，交给 \(store.activePersona.name(lang))…", "Tell \(store.activePersona.name(lang)) your goal…"),
-                isGenerating: store.isGeneratingReply,
-                onSend: {
-                    let clean = draftInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !clean.isEmpty else { return }
-                    draftInput = ""
-                    triggerHaptic(.light)
-                    Task { await store.sendPersonalMessage(clean) }
-                },
-                onStop: {
-                    store.stopGenerating()
-                    triggerHaptic(.medium)
-                }
-            )
-            .padding(.horizontal, PipiTokens.spacing12)
-            .padding(.bottom, 8)
-        }
-    }
-
-    private func iosDirectMessageRow(_ msg: PipiChatMessage) -> some View {
-        Group {
-            if msg.role == .user {
-                HStack {
-                    Spacer(minLength: 52)
-                    Text(msg.content)
-                        .font(PipiTokens.fontBody)
-                        .foregroundStyle(PipiTokens.userBubbleFg)
-                        .lineSpacing(4.5)
-                        .textSelection(.enabled)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(PipiTokens.userBubbleBg, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                }
-            } else {
-                // Apple / Claude Editorial Borderless Assistant Stream (zero boxed bubble clutter)
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 7) {
-                        PipiBotPersonaGlyph(persona: store.activePersona, size: 20, isSelected: true)
-                        Text(store.activePersona.name(lang))
-                            .font(PipiTokens.fontMicro.weight(.medium))
-                            .foregroundStyle(PipiTokens.textMuted)
+                    .onChange(of: modelPreset) { _, next in
+                        modelBaseURL = next.defaultBaseURL
+                        modelId = next.defaultModelId
                     }
 
-                    iosFormattedMessageText(msg.content.isEmpty ? "…" : msg.content)
-                        .padding(.leading, 2)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 2)
-            }
-        }
-    }
-
-    private func iosGroupRoomStream(group: PipiGroupChat) -> some View {
-        let lanes = store.activeLanes(forGroup: group.id)
-        let members = group.participantPersonaIds.compactMap { pid in store.personas.first(where: { $0.id == pid }) }
-        let msgs = group.messages(forTopic: group.effectiveActiveTopicId)
-
-        return VStack(spacing: 0) {
-            if !lanes.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(lanes) { lane in
-                            HStack(spacing: 6) {
-                                PipiDotIndicator(vitality: .busy, color: PipiTokens.textPrimary, size: 5.5)
-                                Text(lane.personaName)
-                                    .font(PipiTokens.fontMicro.weight(.medium))
-                                    .foregroundStyle(PipiTokens.textPrimary)
-                                Button {
-                                    store.stopGroupLane(lane.runId)
-                                } label: {
-                                    Image(systemName: "xmark")
-                                        .font(.system(size: 9, weight: .medium))
-                                        .foregroundStyle(PipiTokens.textMuted)
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(PipiTokens.bgCanvas, in: Capsule())
-                            .overlay(Capsule().stroke(PipiTokens.sheetBorder, lineWidth: 1))
-                        }
-                    }
-                    .padding(.horizontal, PipiTokens.spacing16)
-                    .padding(.bottom, 8)
+                    SecureField(s.apiKeyPlaceholder, text: $modelApiKey)
+                    TextField(s.modelNameLabel, text: $modelId)
+                        .autocorrectionDisabled()
+                    TextField(s.baseUrlLabel, text: $modelBaseURL)
+                        .autocorrectionDisabled()
                 }
             }
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: PipiTokens.spacing12) {
-                    if msgs.isEmpty {
-                        Text(s.t("点一下底部 @伙伴 即可同时委派多位助手一起协作。", "Tap any @companion below to collaborate in parallel."))
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textMuted)
-                            .multilineTextAlignment(.center)
-                            .padding(.vertical, 36)
-                    } else {
-                        ForEach(msgs) { msg in
-                            iosGroupMessageRow(msg)
-                        }
-                    }
-                }
-                .padding(.horizontal, PipiTokens.spacing16)
-                .padding(.top, PipiTokens.spacing8)
-                .padding(.bottom, PipiTokens.spacing16)
-            }
-
-            if !members.isEmpty {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(members) { bot in
-                            Button {
-                                let tag = "@\(bot.name(lang)) "
-                                if !groupDraftInput.contains(tag) {
-                                    groupDraftInput = tag + groupDraftInput
-                                }
-                                triggerHaptic(.light)
-                            } label: {
-                                Text("@\(bot.name(lang))")
-                                    .font(PipiTokens.fontMicro.weight(.medium))
-                                    .foregroundStyle(PipiTokens.textSecondary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(PipiTokens.bgCanvas, in: Capsule())
-                                    .overlay(Capsule().stroke(PipiTokens.sheetBorder, lineWidth: 1))
-                            }
-                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.95))
-                        }
-                    }
-                    .padding(.horizontal, PipiTokens.spacing16)
-                    .padding(.bottom, 6)
-                }
-            }
-
-            iosFloatingComposer(
-                text: $groupDraftInput,
-                placeholder: s.t("在「\(group.title)」里发消息…", "Message \(group.title)…"),
-                isGenerating: false,
-                onSend: {
-                    let clean = groupDraftInput.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !clean.isEmpty else { return }
-                    groupDraftInput = ""
-                    triggerHaptic(.light)
-                    Task {
-                        await store.sendGroupMessage(clean, toGroupId: group.id, topicId: group.effectiveActiveTopicId)
-                    }
-                },
-                onStop: {}
-            )
-            .padding(.horizontal, PipiTokens.spacing12)
-            .padding(.bottom, 8)
-        }
-    }
-
-    private func iosGroupMessageRow(_ msg: PipiGroupMessage) -> some View {
-        let isUser: Bool = {
-            if case .user = msg.senderKind { return true }
-            return false
-        }()
-        if isUser {
-            return AnyView(
-                HStack {
-                    Spacer(minLength: 48)
-                    Text(msg.content)
-                        .font(PipiTokens.fontBody)
-                        .foregroundStyle(PipiTokens.userBubbleFg)
-                        .lineSpacing(4.5)
-                        .padding(.horizontal, 15)
-                        .padding(.vertical, 11)
-                        .background(PipiTokens.userBubbleBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                }
-            )
-        }
-        let bot: PipiBotPersona? = {
-            if case .bot(let pid) = msg.senderKind {
-                return store.personas.first(where: { $0.id == pid })
-            }
-            return nil
-        }()
-        let senderName = bot?.name(lang) ?? s.appName
-        return AnyView(
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 7) {
-                    if let bot {
-                        PipiBotPersonaGlyph(persona: bot, size: 20, isSelected: true)
-                    }
-                    Text(senderName)
-                        .font(PipiTokens.fontMicro.weight(.medium))
-                        .foregroundStyle(PipiTokens.textMuted)
-                }
-                iosFormattedMessageText(msg.content.isEmpty ? "…" : msg.content)
-                    .padding(.leading, 2)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 2)
-        )
-    }
-
-    /// Linger-inspired Tactile Floating Pill Composer
-    private func iosFloatingComposer(
-        text: Binding<String>,
-        placeholder: String,
-        isGenerating: Bool,
-        onSend: @escaping () -> Void,
-        onStop: @escaping () -> Void
-    ) -> some View {
-        let canSend = !text.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        return HStack(alignment: .bottom, spacing: 8) {
-            Menu {
-                Button {
-                    isInGroupRoom = false
-                    _ = store.createConversation(for: store.activePersona.id, activate: true)
-                } label: {
-                    Label(s.newChat, systemImage: "square.and.pencil")
-                }
-                Button {
-                    newTaskTitle = text.wrappedValue
-                    newTaskChannel = "inbox"
-                    showNewBoardTaskSheet = true
-                } label: {
-                    Label(s.t("发布到任务板", "Post to Board"), systemImage: "rectangle.3.group")
-                }
-                Button {
-                    if let clip = PipiOnDeviceNPUEngine.readClipboardText()?.trimmingCharacters(in: .whitespacesAndNewlines), !clip.isEmpty {
-                        text.wrappedValue = text.wrappedValue.isEmpty ? clip : "\(text.wrappedValue)\n\(clip)"
-                        triggerHaptic(.light)
-                    }
-                } label: {
-                    Label(s.t("粘贴剪贴板内容", "Paste clipboard"), systemImage: "doc.on.clipboard")
-                }
-                Button {
-                    showThreadsDrawer = true
-                } label: {
-                    Label(s.t("切换对话或群聊", "Switch thread or room"), systemImage: "bubble.left.and.bubble.right")
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(PipiTokens.textSecondary)
-                    .frame(width: 34, height: 34)
-                    .background(PipiTokens.bgSurface, in: Circle())
-            }
-            .pipiPlainMenu()
-            .fixedSize()
-            .padding(.bottom, 3)
-
-            #if canImport(PhotosUI)
-            let ocrBusy = isRunningVisionOCR
-            PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
-                Image(systemName: ocrBusy ? "viewfinder.circle.fill" : "camera.viewfinder")
-                    .font(.system(size: 16, weight: .regular))
-                    .foregroundStyle(ocrBusy ? PipiTokens.soulPrimary : PipiTokens.textSecondary)
-                    .frame(width: 32, height: 34)
-            }
-            .buttonStyle(.plain)
-            .padding(.bottom, 3)
-            .accessibilityLabel(s.t("本机 NPU 识图识字", "On-device NPU photo OCR"))
+            .navigationTitle(s.addModelProvider)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
             #endif
-
-            TextField(placeholder, text: text, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(PipiTokens.fontBody)
-                .foregroundStyle(PipiTokens.textPrimary)
-                .lineLimit(1...5)
-                .padding(.vertical, 9)
-
-            if isGenerating {
-                Button(action: onStop) {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(PipiTokens.textInverse)
-                        .frame(width: 34, height: 34)
-                        .background(PipiTokens.soulPrimary, in: Circle())
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(s.cancel) { showAddModelSheet = false }
                 }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
-                .padding(.bottom, 3)
-            } else if canSend {
-                Button(action: onSend) {
-                    Image(systemName: "arrow.up")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(PipiTokens.textInverse)
-                        .frame(width: 34, height: 34)
-                        .background(PipiTokens.soulPrimary, in: Circle())
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
-                .padding(.bottom, 3)
-            } else {
-                Button {
-                    triggerHaptic(.medium)
-                    showVoiceSheet = true
-                } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(PipiTokens.textInverse)
-                        .frame(width: 34, height: 34)
-                        .background(PipiTokens.soulPrimary, in: Circle())
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.90))
-                .padding(.bottom, 3)
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .pipiLiquidGlassChrome(cornerRadius: 24)
-    }
-
-    // MARK: - 4. Tab 2: Tasks (Fluid Swipe Approvals + Live Board Engine)
-
-    private var tasksAndBoardView: some View {
-        VStack(spacing: PipiTokens.spacing12) {
-            HStack(spacing: PipiTokens.spacing12) {
-                Image(systemName: iosFocusAction.iconName)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(PipiTokens.soulPrimary)
-                    .frame(width: 30, height: 30)
-                    .background(PipiTokens.soulPrimary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(iosFocusTitle)
-                        .font(PipiTokens.fontCaption.weight(.semibold))
-                        .foregroundStyle(PipiTokens.textPrimary)
-                        .lineLimit(1)
-                    Text(iosFocusDetail)
-                        .font(PipiTokens.fontMicro)
-                        .foregroundStyle(PipiTokens.textSecondary)
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                Button(action: performIOSFocusAction) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(PipiTokens.textPrimary)
-                        .frame(width: 32, height: 32)
-                        .background(PipiTokens.bgSurface, in: Circle())
-                        .overlay(Circle().stroke(PipiTokens.borderSubtle, lineWidth: 1))
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.92))
-                .accessibilityLabel(s.t("打开下一步", "Open next step"))
-            }
-            .padding(.horizontal, PipiTokens.spacing16)
-            .padding(.vertical, 10)
-            .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(PipiTokens.sheetBorder, lineWidth: 1))
-            .padding(.horizontal, PipiTokens.spacing16)
-
-            // Calm 2-segment capsule switcher
-            HStack(spacing: 4) {
-                segmentPill(
-                    title: totalPendingAttentionCount > 0
-                        ? s.t("待确认 \(totalPendingAttentionCount)", "Needs you \(totalPendingAttentionCount)")
-                        : s.t("待确认", "Needs you"),
-                    isSelected: tasksSegment == 0
-                ) {
-                    withAnimation(PipiMotion.press) { tasksSegment = 0 }
-                    triggerHaptic(.light)
-                }
-
-                segmentPill(
-                    title: s.t("任务板 \(store.boardThreads.count)", "Board \(store.boardThreads.count)"),
-                    isSelected: tasksSegment == 1
-                ) {
-                    withAnimation(PipiMotion.press) { tasksSegment = 1 }
-                    triggerHaptic(.light)
-                }
-            }
-            .padding(4)
-            .background(PipiTokens.bgSurface, in: Capsule())
-            .overlay(Capsule().stroke(PipiTokens.borderSubtle, lineWidth: 1))
-            .padding(.horizontal, PipiTokens.spacing16)
-
-            if tasksSegment == 0 {
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: PipiTokens.spacing16) {
-                        NeedsYouSwipeDeckView(store: store, onHaptic: triggerHaptic)
-
-                        // Board threads flagged as Needs You
-                        if !store.boardNeedsYouThreads.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(s.t("任务板待拍板", "Board decisions"))
-                                    .font(PipiTokens.fontSubheadline)
-                                    .foregroundStyle(PipiTokens.textPrimary)
-                                    .padding(.horizontal, PipiTokens.spacing16)
-
-                                ForEach(store.boardNeedsYouThreads) { thread in
-                                    iosBoardThreadCard(thread)
-                                        .padding(.horizontal, PipiTokens.spacing16)
-                                }
-                            }
-                        }
-
-                        // Pending Worktree Code Reviews (consumer-friendly copy)
-                        let pendingWorktrees = store.worktreeSessions.filter { $0.status == .readyForReview }
-                        if !pendingWorktrees.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(s.t("代码改动待确认", "Code changes ready"))
-                                    .font(PipiTokens.fontSubheadline)
-                                    .foregroundStyle(PipiTokens.textPrimary)
-                                    .padding(.horizontal, PipiTokens.spacing16)
-
-                                ForEach(pendingWorktrees) { wt in
-                                    VStack(alignment: .leading, spacing: 12) {
-                                        HStack {
-                                            Text(wt.taskTitle)
-                                                .font(PipiTokens.fontSubheadline)
-                                                .foregroundStyle(PipiTokens.textPrimary)
-                                            Spacer()
-                                            Text(wt.diffSummary)
-                                                .font(PipiTokens.fontMonoSmall)
-                                                .foregroundStyle(PipiTokens.textMuted)
-                                        }
-                                        Text("\(wt.botName) · \(wt.branchName)")
-                                            .font(PipiTokens.fontCaption)
-                                            .foregroundStyle(PipiTokens.textSecondary)
-
-                                        HStack(spacing: 8) {
-                                            Button {
-                                                _ = store.mergeWorktreeSession(sessionId: wt.id)
-                                                triggerHaptic(.success)
-                                            } label: {
-                                                Text(s.t("合并改动", "Merge"))
-                                                    .font(PipiTokens.fontCaption.weight(.medium))
-                                                    .foregroundStyle(PipiTokens.textInverse)
-                                                    .frame(maxWidth: .infinity)
-                                                    .frame(height: 38)
-                                                    .background(PipiTokens.soulPrimary, in: Capsule())
-                                            }
-                                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-
-                                            Button {
-                                                Task {
-                                                    await store.sendBackWorktreeFeedback(sessionId: wt.id, feedback: iosWorktreeFeedbackDraft.isEmpty ? "请再自检优化一下" : iosWorktreeFeedbackDraft)
-                                                    triggerHaptic(.light)
-                                                }
-                                            } label: {
-                                                Text(s.t("继续优化", "Revise"))
-                                                    .font(PipiTokens.fontCaption.weight(.medium))
-                                                    .foregroundStyle(PipiTokens.textPrimary)
-                                                    .frame(maxWidth: .infinity)
-                                                    .frame(height: 38)
-                                                    .background(PipiTokens.bgSurface, in: Capsule())
-                                                    .overlay(Capsule().stroke(PipiTokens.borderSubtle, lineWidth: 1))
-                                            }
-                                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-                                        }
-                                    }
-                                    .padding(PipiTokens.spacing16)
-                                    .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(PipiTokens.sheetBorder, lineWidth: 1))
-                                    .padding(.horizontal, PipiTokens.spacing16)
-                                }
-                            }
-                        }
-
-                        // Pending Blueprint Proposals
-                        let pendingProps = store.blueprintEvolutionProposals.filter { $0.status == .pending }
-                        if !pendingProps.isEmpty {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text(s.t("助手习惯优化建议", "Assistant improvements"))
-                                    .font(PipiTokens.fontSubheadline)
-                                    .foregroundStyle(PipiTokens.textPrimary)
-                                    .padding(.horizontal, PipiTokens.spacing16)
-
-                                ForEach(pendingProps) { prop in
-                                    VStack(alignment: .leading, spacing: 10) {
-                                        Text(prop.botName)
-                                            .font(PipiTokens.fontCaption.weight(.medium))
-                                            .foregroundStyle(PipiTokens.textSecondary)
-                                        Text(prop.rationale)
-                                            .font(PipiTokens.fontBody)
-                                            .foregroundStyle(PipiTokens.textPrimary)
-                                        HStack(spacing: 8) {
-                                            Button {
-                                                store.approveBlueprintEvolutionProposal(id: prop.id)
-                                                triggerHaptic(.success)
-                                            } label: {
-                                                Text(s.t("采纳", "Adopt"))
-                                                    .font(PipiTokens.fontCaption.weight(.medium))
-                                                    .foregroundStyle(PipiTokens.textInverse)
-                                                    .frame(maxWidth: .infinity)
-                                                    .frame(height: 38)
-                                                    .background(PipiTokens.soulPrimary, in: Capsule())
-                                            }
-                                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-
-                                            Button {
-                                                store.rejectBlueprintEvolutionProposal(id: prop.id)
-                                                triggerHaptic(.light)
-                                            } label: {
-                                                Text(s.t("暂不", "Skip"))
-                                                    .font(PipiTokens.fontCaption.weight(.medium))
-                                                    .foregroundStyle(PipiTokens.textSecondary)
-                                                    .frame(maxWidth: .infinity)
-                                                    .frame(height: 38)
-                                                    .background(PipiTokens.bgSurface, in: Capsule())
-                                            }
-                                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-                                        }
-                                    }
-                                    .padding(PipiTokens.spacing16)
-                                    .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(PipiTokens.sheetBorder, lineWidth: 1))
-                                    .padding(.horizontal, PipiTokens.spacing16)
-                                }
-                            }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(s.save) {
+                        let cfg = PipiLLMProviderConfig(
+                            name: modelPreset.displayName,
+                            kind: modelPreset,
+                            baseURL: modelBaseURL,
+                            apiKey: modelApiKey,
+                            modelId: modelId.isEmpty ? modelPreset.defaultModelId : modelId
+                        )
+                        if cfg.isReady {
+                            store.upsertLLMProvider(cfg, setAsDefault: true)
+                            triggerHaptic(.success)
+                            showAddModelSheet = false
                         }
                     }
-                    .padding(.bottom, 88)
-                }
-            } else {
-                // Live Board View (Phase 2/3 Engine)
-                VStack(spacing: PipiTokens.spacing12) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            boardFilterChip(slug: nil, title: s.t("全部", "All"))
-                            ForEach(store.boardChannels) { ch in
-                                boardFilterChip(slug: ch.slug, title: "#\(ch.slug)")
-                            }
-                        }
-                        .padding(.horizontal, PipiTokens.spacing16)
-                    }
-
-                    let threads = boardChannelFilter == nil
-                        ? store.boardThreads
-                        : store.boardThreads.filter { $0.channelSlug == boardChannelFilter }
-
-                    ScrollView(showsIndicators: false) {
-                        VStack(spacing: 10) {
-                            if threads.isEmpty {
-                                VStack(spacing: 10) {
-                                    Text(s.t("当前频道暂无任务", "No tasks in this channel"))
-                                        .font(PipiTokens.fontSubheadline)
-                                        .foregroundStyle(PipiTokens.textPrimary)
-                                    Text(s.t("点右上角 + 发布一条任务，Mac 与远程节点上的助手会自动认领推进。", "Tap + above to post a task for your agents to claim."))
-                                        .font(PipiTokens.fontCaption)
-                                        .foregroundStyle(PipiTokens.textSecondary)
-                                        .multilineTextAlignment(.center)
-                                }
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 36)
-                                .padding(.horizontal, PipiTokens.spacing20)
-                                .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(PipiTokens.sheetBorder, lineWidth: 1))
-                            } else {
-                                ForEach(threads) { thread in
-                                    iosBoardThreadCard(thread)
-                                }
-                            }
-                        }
-                        .padding(.horizontal, PipiTokens.spacing16)
-                        .padding(.bottom, 88)
-                    }
+                    .disabled(modelApiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }
     }
-
-    private func iosBoardThreadCard(_ thread: PipiBoardThread) -> some View {
-        let ownerActor = PipiBoardActorRef(id: "human:ios", name: s.t("我", "Owner"), kind: .human)
-        let activeBot = PipiBoardActorRef(id: "bot:\(store.activePersona.id)", name: store.activePersona.name(lang), kind: .bot)
-        let dotColor: Color = {
-            switch thread.status {
-            case .claimed: return PipiTokens.soulPrimary
-            case .needsYou, .blocked: return PipiTokens.stateWarning
-            case .done: return PipiTokens.stateSuccess
-            default: return PipiTokens.textMuted
-            }
-        }()
-        let statusName: String = {
-            switch thread.status {
-            case .open: return s.t("待认领", "Open")
-            case .claimed: return s.t("进行中", "In progress")
-            case .blocked: return s.t("已阻塞", "Blocked")
-            case .needsYou: return s.t("待确认", "Needs you")
-            case .done: return s.t("已完成", "Done")
-            case .cancelled: return s.t("已取消", "Cancelled")
-            }
-        }()
-
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
-                Text("#\(thread.channelSlug)")
-                    .font(PipiTokens.fontMonoSmall)
-                    .foregroundStyle(PipiTokens.textMuted)
-                Spacer()
-                HStack(spacing: 5) {
-                    Circle().fill(dotColor).frame(width: 6, height: 6)
-                    Text(statusName)
-                        .font(PipiTokens.fontMicro)
-                        .foregroundStyle(PipiTokens.textSecondary)
-                }
-            }
-
-            Text(thread.title)
-                .font(PipiTokens.fontSubheadline)
-                .foregroundStyle(PipiTokens.textPrimary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let claim = thread.claim, thread.status == .claimed {
-                let mins = PipiBoardEngine.parseISO(claim.expiresAt).map { max(1, Int(($0.timeIntervalSinceNow + 59) / 60)) } ?? 15
-                Text(s.t("\(claim.actor.name) 已认领 · 剩余 \(mins) 分钟", "Claimed by \(claim.actor.name) · \(mins)m left"))
-                    .font(PipiTokens.fontCaption)
-                    .monospacedDigit()
-                    .foregroundStyle(PipiTokens.textSecondary)
-            } else if let latestMsg = thread.messages.last?.body, !latestMsg.isEmpty {
-                Text(latestMsg)
-                    .font(PipiTokens.fontCaption)
-                    .foregroundStyle(PipiTokens.textSecondary)
-                    .lineLimit(2)
-            }
-
-            if thread.status != .done && thread.status != .cancelled && thread.status != .blocked {
-                HStack(spacing: 8) {
-                    if thread.status == .open {
-                        Button {
-                            _ = store.claimBoardTask(threadId: thread.id, actor: activeBot)
-                            triggerHaptic(.light)
-                        } label: {
-                            Text(s.t("由 \(store.activePersona.name(lang)) 认领", "Claim"))
-                                .font(PipiTokens.fontCaption.weight(.medium))
-                                .foregroundStyle(PipiTokens.textPrimary)
-                                .padding(.horizontal, 12)
-                                .frame(height: 32)
-                                .background(PipiTokens.bgSurface, in: Capsule())
-                                .overlay(Capsule().stroke(PipiTokens.borderSubtle, lineWidth: 1))
-                        }
-                        .buttonStyle(PipiPressButtonStyle(pressedScale: 0.95))
-                    }
-
-                    Button {
-                        _ = store.completeBoardTask(
-                            threadId: thread.id,
-                            actor: thread.claim?.actor ?? ownerActor,
-                            summary: s.t("已在 iPhone 端确认完成。", "Completed from iPhone."),
-                            leaseToken: thread.claim?.leaseToken
-                        )
-                        triggerHaptic(.success)
-                    } label: {
-                        Text(s.t("标记完成", "Done"))
-                            .font(PipiTokens.fontCaption.weight(.medium))
-                            .foregroundStyle(PipiTokens.textInverse)
-                            .padding(.horizontal, 14)
-                            .frame(height: 32)
-                            .background(PipiTokens.soulPrimary, in: Capsule())
-                    }
-                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.95))
-
-                    Spacer()
-                }
-            }
-        }
-        .padding(PipiTokens.spacing16)
-        .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(PipiTokens.sheetBorder, lineWidth: 1)
-        )
-    }
-
-    // MARK: - 5. Tab 3: Companions Gallery (Consumer-Clean, Zero DevOps Jargon)
-
-    private var companionsGalleryView: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
-                // Quiet 1-line device presence pill
-                let onlineNodes = store.meshHubClient.nodes.filter(\.isOnline).count
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(PipiTokens.stateSuccess)
-                        .frame(width: 7, height: 7)
-                    Text(
-                        onlineNodes > 0
-                            ? s.t("Mac 与 \(onlineNodes) 台设备在线协同", "Mac + \(onlineNodes) node(s) online")
-                            : s.t("本机私人助手已就绪", "Personal assistant ready")
-                    )
-                    .font(PipiTokens.fontCaption)
-                    .foregroundStyle(PipiTokens.textSecondary)
-                    Spacer()
-                    Button {
-                        Task { _ = await store.refreshMeshNodes() }
-                        triggerHaptic(.light)
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(PipiTokens.textMuted)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(PipiTokens.sheetBorder, lineWidth: 1))
-
-                // Companion Cards
-                VStack(spacing: 12) {
-                    ForEach(store.personas) { persona in
-                        let isSelected = store.activePersona.id == persona.id
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(spacing: 12) {
-                                PipiBotPersonaGlyph(persona: persona, size: 42, isSelected: isSelected)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Text(persona.name(lang))
-                                            .font(PipiTokens.fontSubheadline)
-                                            .foregroundStyle(PipiTokens.textPrimary)
-                                        if isSelected {
-                                            Circle()
-                                                .fill(PipiTokens.stateSuccess)
-                                                .frame(width: 6, height: 6)
-                                        }
-                                    }
-                                    Text(persona.role(lang))
-                                        .font(PipiTokens.fontCaption)
-                                        .foregroundStyle(PipiTokens.textSecondary)
-                                        .lineLimit(2)
-                                }
-                                Spacer()
-                            }
-
-                            HStack(spacing: 8) {
-                                Button {
-                                    store.selectPersona(persona.id)
-                                    isInGroupRoom = false
-                                    selectedTab = .chat
-                                    triggerHaptic(.light)
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "bubble.left")
-                                            .font(.system(size: 12, weight: .medium))
-                                        Text(s.t("发消息", "Chat"))
-                                            .font(PipiTokens.fontCaption.weight(.medium))
-                                    }
-                                    .foregroundStyle(isSelected ? PipiTokens.textInverse : PipiTokens.textPrimary)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 38)
-                                    .background(isSelected ? PipiTokens.soulPrimary : PipiTokens.bgSurface, in: Capsule())
-                                    .overlay(Capsule().stroke(isSelected ? Color.clear : PipiTokens.borderSubtle, lineWidth: 1))
-                                }
-                                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-
-                                Button {
-                                    store.selectPersona(persona.id)
-                                    triggerHaptic(.medium)
-                                    showVoiceSheet = true
-                                } label: {
-                                    HStack(spacing: 5) {
-                                        Image(systemName: "waveform")
-                                            .font(.system(size: 12, weight: .medium))
-                                        Text(s.t("语音聊", "Voice"))
-                                            .font(PipiTokens.fontCaption.weight(.medium))
-                                    }
-                                    .foregroundStyle(PipiTokens.textPrimary)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 38)
-                                    .background(PipiTokens.bgSurface, in: Capsule())
-                                    .overlay(Capsule().stroke(PipiTokens.borderSubtle, lineWidth: 1))
-                                }
-                                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-                            }
-                        }
-                        .padding(PipiTokens.spacing16)
-                        .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                                .stroke(PipiTokens.sheetBorder, lineWidth: 1)
-                        )
-                    }
-                }
-            }
-            .padding(.horizontal, PipiTokens.spacing16)
-            .padding(.top, 4)
-            .padding(.bottom, 88)
-        }
-    }
-
-    // MARK: - 6. Tab 4: Clean Consumer Settings (Advanced Dev Controls Tucked Away)
-
-    private var consumerProfileSettingsView: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
-                // Appearance & Language Group
-                settingsCardGroup {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(s.appearanceSectionTitle)
-                            .font(PipiTokens.fontSubheadline)
-                            .foregroundStyle(PipiTokens.textPrimary)
-                        Picker("", selection: Binding(
-                            get: { store.themeMode },
-                            set: { store.setThemeMode($0) }
-                        )) {
-                            ForEach(PipiThemeMode.allCases) { mode in
-                                Text(mode.localizedLabel(lang)).tag(mode)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                    }
-                    .padding(PipiTokens.spacing16)
-
-                    Rectangle().fill(PipiTokens.borderSubtle).frame(height: 1).padding(.leading, 16)
-
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text(s.languageSectionTitle)
-                            .font(PipiTokens.fontSubheadline)
-                            .foregroundStyle(PipiTokens.textPrimary)
-                        Picker("", selection: Binding(
-                            get: { store.language },
-                            set: { store.setLanguage($0) }
-                        )) {
-                            ForEach(PipiAppLanguage.allCases) { option in
-                                Text(option.displayName(in: lang)).tag(option)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
-                    }
-                    .padding(PipiTokens.spacing16)
-                }
-
-                // On-Device Apple Neural Engine & Mobile Hardware Capabilities Card
-                let npu = PipiOnDeviceNPUEngine.currentProfile()
-                settingsCardGroup {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.t("端侧 NPU 与本机能力", "On-device NPU & hardware"))
-                                .font(PipiTokens.fontSubheadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                            Text(s.t(
-                                "\(npu.platform) · \(String(format: "%.0f", npu.physicalMemoryGB)) GB 内存 · \(npu.recommendedTier.label(lang))",
-                                "\(npu.platform) · \(String(format: "%.0f", npu.physicalMemoryGB)) GB RAM · \(npu.recommendedTier.label(lang))"
-                            ))
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textSecondary)
-                        }
-                        Spacer()
-                        Circle()
-                            .fill(npu.recommendedTier == .cloudOffloadRecommended ? PipiTokens.stateWarning : PipiTokens.stateSuccess)
-                            .frame(width: 7, height: 7)
-                    }
-                    .padding(PipiTokens.spacing16)
-
-                    Rectangle().fill(PipiTokens.borderSubtle).frame(height: 1).padding(.leading, 16)
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        npuCapabilityRow(
-                            title: s.t("端侧语音识别与回声消除", "Neural Speech & Hardware AEC"),
-                            ready: npu.supportsOnDeviceSpeechNPU
-                        )
-                        npuCapabilityRow(
-                            title: s.t("Apple Vision NPU 识字/扫码", "Apple Vision NPU OCR & QR"),
-                            ready: npu.supportsVisionNPU
-                        )
-                        npuCapabilityRow(
-                            title: s.t("端侧语义检索与实体理解", "NaturalLanguage NPU Recall"),
-                            ready: npu.supportsNaturalLanguageNPU
-                        )
-                        npuCapabilityRow(
-                            title: s.t("内置 WebKit 网页 CUA 浏览", "In-App WebKit Browser CUA"),
-                            ready: true
-                        )
-                        npuCapabilityRow(
-                            title: s.t("助手沙箱执行引擎（POSIX + JSC）", "Agent Sandbox Runtime (POSIX + JSC)"),
-                            ready: true
-                        )
-                        if npu.supportsAppleFoundationModels {
-                            npuCapabilityRow(
-                                title: s.t("Apple Foundation Models 端侧大模型", "Apple Intelligence On-Device LLM"),
-                                ready: true
-                            )
-                        }
-                    }
-                    .padding(PipiTokens.spacing16)
-
-                    Rectangle().fill(PipiTokens.borderSubtle).frame(height: 1).padding(.leading, 16)
-
-                    Button {
-                        showTerminalSheet = true
-                        triggerHaptic(.light)
-                    } label: {
-                        HStack {
-                            Text(s.t("查看助手沙箱执行记录", "Agent sandbox activity"))
-                                .font(PipiTokens.fontSubheadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                            Spacer()
-                            if !PipiMobileTerminalLog.shared.entries.isEmpty {
-                                Text("\(PipiMobileTerminalLog.shared.entries.count)")
-                                    .font(PipiTokens.fontMicro)
-                                    .monospacedDigit()
-                                    .foregroundStyle(PipiTokens.textMuted)
-                            }
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(PipiTokens.textMuted)
-                        }
-                        .padding(PipiTokens.spacing16)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                // AI Engine & Today Usage
-                settingsCardGroup {
-                    Button {
-                        showAddModelSheet = true
-                    } label: {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(s.settingsModels)
-                                    .font(PipiTokens.fontSubheadline)
-                                    .foregroundStyle(PipiTokens.textPrimary)
-                                Text(store.hasConfiguredEngine ? store.activeEngineDisplayLabel() : s.engineStatusUnconfigured)
-                                    .font(PipiTokens.fontCaption)
-                                    .foregroundStyle(PipiTokens.textSecondary)
-                            }
-                            Spacer()
-                            Text(s.t("配置", "Configure"))
-                                .font(PipiTokens.fontCaption)
-                                .foregroundStyle(PipiTokens.textMuted)
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(PipiTokens.textMuted)
-                        }
-                        .padding(PipiTokens.spacing16)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    Rectangle().fill(PipiTokens.borderSubtle).frame(height: 1).padding(.leading, 16)
-
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.t("今日用量估算", "Today's usage"))
-                                .font(PipiTokens.fontSubheadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                            Text("\(store.usageSummary.todayTokens) tokens")
-                                .font(PipiTokens.fontCaption)
-                                .monospacedDigit()
-                                .foregroundStyle(PipiTokens.textSecondary)
-                        }
-                        Spacer()
-                        Text("$\(String(format: "%.3f", store.usageSummary.todayCostUSD))")
-                            .font(PipiTokens.fontMonoSmall)
-                            .monospacedDigit()
-                            .foregroundStyle(PipiTokens.textPrimary)
-                    }
-                    .padding(PipiTokens.spacing16)
-                }
-
-                // Sync & Collapsible Advanced Connection
-                settingsCardGroup {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(s.companionSyncToggleTitle)
-                                .font(PipiTokens.fontSubheadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                            Text(store.companionSyncEnabled ? store.daemonEndpoint : s.companionSyncToggleDesc)
-                                .font(PipiTokens.fontCaption)
-                                .foregroundStyle(PipiTokens.textSecondary)
-                                .lineLimit(1)
-                        }
-                        Spacer()
-                        Toggle("", isOn: Binding(
-                            get: { store.companionSyncEnabled },
-                            set: { store.setCompanionSyncEnabled($0) }
-                        ))
-                        .labelsHidden()
-                    }
-                    .padding(PipiTokens.spacing16)
-
-                    Rectangle().fill(PipiTokens.borderSubtle).frame(height: 1).padding(.leading, 16)
-
-                    Button {
-                        withAnimation(PipiMotion.open) {
-                            showAdvancedConnection.toggle()
-                        }
-                    } label: {
-                        HStack {
-                            Text(s.t("多机节点与扩展技能", "Multi-host & skills"))
-                                .font(PipiTokens.fontSubheadline)
-                                .foregroundStyle(PipiTokens.textPrimary)
-                            Spacer()
-                            Image(systemName: showAdvancedConnection ? "chevron.up" : "chevron.down")
-                                .font(.system(size: 11, weight: .medium))
-                                .foregroundStyle(PipiTokens.textMuted)
-                        }
-                        .padding(PipiTokens.spacing16)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-
-                    if showAdvancedConnection {
-                        VStack(alignment: .leading, spacing: 10) {
-                            TextField("http://127.0.0.1:4242", text: $meshHubURLDraft)
-                                .textFieldStyle(.plain)
-                                .font(PipiTokens.fontCaption)
-                                .padding(10)
-                                .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            SecureField(s.t("可选 Hub Token", "Optional Hub Token"), text: $meshHubTokenDraft)
-                                .textFieldStyle(.plain)
-                                .font(PipiTokens.fontCaption)
-                                .padding(10)
-                                .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            Button {
-                                Task {
-                                    await store.connectMeshHub(url: meshHubURLDraft, token: meshHubTokenDraft)
-                                    triggerHaptic(.success)
-                                }
-                            } label: {
-                                Text(s.t("连接节点 Hub", "Connect Hub"))
-                                    .font(PipiTokens.fontCaption.weight(.medium))
-                                    .foregroundStyle(PipiTokens.textInverse)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 38)
-                                    .background(PipiTokens.soulPrimary, in: Capsule())
-                            }
-                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-
-                            TextField(s.t("粘贴社区 SKILL.md 链接", "Paste SKILL.md URL"), text: $ecoSkillURLDraft)
-                                .textFieldStyle(.plain)
-                                .font(PipiTokens.fontCaption)
-                                .padding(10)
-                                .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            Button {
-                                let src = ecoSkillURLDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                guard !src.isEmpty else { return }
-                                ecoSkillURLDraft = ""
-                                Task {
-                                    _ = await store.installCommunitySkill(source: src)
-                                    triggerHaptic(.success)
-                                }
-                            } label: {
-                                Text(s.t("安装技能包", "Install skill"))
-                                    .font(PipiTokens.fontCaption.weight(.medium))
-                                    .foregroundStyle(PipiTokens.textPrimary)
-                                    .frame(maxWidth: .infinity)
-                                    .frame(height: 38)
-                                    .background(PipiTokens.bgSurface, in: Capsule())
-                                    .overlay(Capsule().stroke(PipiTokens.borderSubtle, lineWidth: 1))
-                            }
-                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.96))
-                        }
-                        .padding(.horizontal, PipiTokens.spacing16)
-                        .padding(.bottom, PipiTokens.spacing16)
-                    }
-                }
-            }
-            .padding(.horizontal, PipiTokens.spacing16)
-            .padding(.top, 4)
-            .padding(.bottom, 88)
-        }
-    }
-
-    // MARK: - 7. Clean Modal Sheets (Threads Drawer, Bot Switcher, New Board Task, Add Bot)
 
     private var threadsAndRoomsSheet: some View {
-        VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
-            HStack {
-                Text(s.t("对话与协作群", "Threads & Rooms"))
-                    .font(PipiTokens.fontHeadline)
-                    .foregroundStyle(PipiTokens.textPrimary)
-                Spacer()
-                Button {
-                    isInGroupRoom = false
-                    _ = store.createConversation(for: store.activePersona.id, activate: true)
-                    showThreadsDrawer = false
-                    triggerHaptic(.light)
-                } label: {
-                    Text(s.t("+ 新对话", "+ New"))
-                        .font(PipiTokens.fontCaption.weight(.medium))
-                        .foregroundStyle(PipiTokens.textInverse)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(PipiTokens.soulPrimary, in: Capsule())
-                }
-                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.95))
-            }
-
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 14) {
-                    // Group Rooms
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text(s.t("多助手协作群", "Rooms"))
-                                .font(PipiTokens.fontMicro)
-                                .foregroundStyle(PipiTokens.textMuted)
-                            Spacer()
-                            Button(s.t("新建群", "New room")) {
-                                let ids = Array(store.personas.prefix(4).map(\.id))
-                                let created = store.createGroupChat(
-                                    title: s.t("协同工作群", "Team Room"),
-                                    participantPersonaIds: ids.isEmpty ? [store.activePersona.id] : ids,
-                                    swarmMode: .mentionOnly
-                                )
-                                store.selectGroupChat(created.id)
-                                isInGroupRoom = true
-                                showThreadsDrawer = false
-                                triggerHaptic(.light)
+        NavigationStack {
+            List {
+                Section(s.t("最近对话", "Recent Chats")) {
+                    ForEach(store.conversations.filter { !$0.isArchived }.sorted { $0.updatedAt > $1.updatedAt }.prefix(14)) { conv in
+                        let selected = !isInGroupRoom && conv.id == store.activeConversationId
+                        Button {
+                            store.selectConversation(conv.id)
+                            isInGroupRoom = false
+                            showThreadsDrawer = false
+                            triggerHaptic(.light)
+                        } label: {
+                            HStack {
+                                Text(conv.title)
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                    .lineLimit(1)
+                                Spacer()
+                                if selected {
+                                    Image(systemName: "checkmark")
+                                        .foregroundStyle(PipiTokens.textPrimary)
+                                }
                             }
-                            .buttonStyle(.plain)
-                            .font(PipiTokens.fontMicro)
-                            .foregroundStyle(PipiTokens.textSecondary)
                         }
+                    }
+                }
 
+                if !store.sortedGroupChats.isEmpty {
+                    Section(s.t("多助手协作群", "Team Rooms")) {
                         ForEach(store.sortedGroupChats.prefix(6)) { grp in
                             let selected = isInGroupRoom && activeGroup?.id == grp.id
                             Button {
@@ -1823,185 +1426,117 @@ public struct PipiIOSCompanionRootView: View {
                                 triggerHaptic(.light)
                             } label: {
                                 HStack {
-                                    Image(systemName: "person.2")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(PipiTokens.textSecondary)
-                                    Text(grp.title)
-                                        .font(PipiTokens.fontSubheadline)
+                                    Label(grp.title, systemImage: "person.2")
                                         .foregroundStyle(PipiTokens.textPrimary)
-                                        .lineLimit(1)
                                     Spacer()
                                     if selected {
                                         Image(systemName: "checkmark")
-                                            .font(.system(size: 12, weight: .medium))
                                             .foregroundStyle(PipiTokens.textPrimary)
                                     }
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(selected ? PipiTokens.bgSurfaceHover : PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    // Recent 1v1 Conversations
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(s.t("最近对话", "Recent chats"))
-                            .font(PipiTokens.fontMicro)
-                            .foregroundStyle(PipiTokens.textMuted)
-
-                        ForEach(store.conversations.filter { !$0.isArchived }.sorted { $0.updatedAt > $1.updatedAt }.prefix(12)) { conv in
-                            let selected = !isInGroupRoom && conv.id == store.activeConversationId
-                            Button {
-                                store.selectConversation(conv.id)
-                                isInGroupRoom = false
-                                showThreadsDrawer = false
-                                triggerHaptic(.light)
-                            } label: {
-                                HStack {
-                                    Text(conv.title)
-                                        .font(PipiTokens.fontSubheadline)
-                                        .foregroundStyle(PipiTokens.textPrimary)
-                                        .lineLimit(1)
-                                    Spacer()
-                                    if selected {
-                                        Image(systemName: "checkmark")
-                                            .font(.system(size: 12, weight: .medium))
-                                            .foregroundStyle(PipiTokens.textPrimary)
-                                    }
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(selected ? PipiTokens.bgSurfaceHover : PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
                 }
             }
+            .navigationTitle(s.t("对话记录", "Conversations"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        isInGroupRoom = false
+                        _ = store.createConversation(for: store.activePersona.id, activate: true)
+                        showThreadsDrawer = false
+                        triggerHaptic(.light)
+                    } label: {
+                        Image(systemName: "square.and.pencil")
+                    }
+                }
+            }
         }
-        .padding(PipiTokens.spacing20)
-        .background(PipiTokens.bgCanvas.ignoresSafeArea())
     }
 
     private var botSwitcherSheet: some View {
-        VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
-            Text(s.t("切换当前助手", "Switch companion"))
-                .font(PipiTokens.fontHeadline)
-                .foregroundStyle(PipiTokens.textPrimary)
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 8) {
-                    ForEach(store.personas) { persona in
-                        let selected = store.activePersona.id == persona.id
-                        Button {
-                            store.selectPersona(persona.id)
-                            isInGroupRoom = false
-                            showBotSwitcher = false
-                            triggerHaptic(.light)
-                        } label: {
-                            HStack(spacing: 12) {
-                                PipiBotPersonaGlyph(persona: persona, size: 36, isSelected: selected)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(persona.name(lang))
-                                        .font(PipiTokens.fontSubheadline)
-                                        .foregroundStyle(PipiTokens.textPrimary)
-                                    Text(persona.role(lang))
-                                        .font(PipiTokens.fontCaption)
-                                        .foregroundStyle(PipiTokens.textSecondary)
-                                        .lineLimit(1)
-                                }
-                                Spacer()
-                                if selected {
-                                    Image(systemName: "checkmark")
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(PipiTokens.textPrimary)
-                                }
-                            }
-                            .padding(12)
-                            .background(selected ? PipiTokens.bgSurfaceHover : PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        NavigationStack {
+            List(store.personas) { persona in
+                let selected = store.activePersona.id == persona.id
+                Button {
+                    store.selectPersona(persona.id)
+                    isInGroupRoom = false
+                    showBotSwitcher = false
+                    triggerHaptic(.light)
+                } label: {
+                    HStack(spacing: 12) {
+                        PipiBotPersonaGlyph(persona: persona, size: 34, isSelected: selected)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(persona.name(lang))
+                                .font(PipiTokens.fontSubheadline.weight(.medium))
+                                .foregroundStyle(PipiTokens.textPrimary)
+                            Text(persona.role(lang))
+                                .font(PipiTokens.fontCaption)
+                                .foregroundStyle(PipiTokens.textSecondary)
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
+                        Spacer()
+                        if selected {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(PipiTokens.textPrimary)
+                        }
                     }
                 }
             }
+            .navigationTitle(s.t("切换智能体", "Switch Agent"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
         }
-        .padding(PipiTokens.spacing20)
-        .background(PipiTokens.bgCanvas.ignoresSafeArea())
     }
 
     private var newBoardTaskSheet: some View {
-        VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
-            Text(s.t("发布任务到看板", "Post task to Board"))
-                .font(PipiTokens.fontHeadline)
-                .foregroundStyle(PipiTokens.textPrimary)
-
-            HStack(spacing: 8) {
-                ForEach(store.boardChannels.prefix(4)) { ch in
-                    let selected = newTaskChannel == ch.slug
-                    Button {
-                        newTaskChannel = ch.slug
-                    } label: {
-                        Text("#\(ch.slug)")
-                            .font(PipiTokens.fontCaption.weight(selected ? .medium : .regular))
-                            .foregroundStyle(selected ? PipiTokens.textInverse : PipiTokens.textSecondary)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(selected ? PipiTokens.soulPrimary : PipiTokens.bgSurface, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+        NavigationStack {
+            Form {
+                Section(s.t("任务内容", "Task Goal")) {
+                    TextField(s.t("交给助手完成什么事？", "What should your assistant do?"), text: $newTaskTitle, axis: .vertical)
+                        .lineLimit(3...6)
                 }
             }
-
-            TextField(s.t("需要助手搞定什么事？", "What should your agents get done?"), text: $newTaskTitle, axis: .vertical)
-                .textFieldStyle(.plain)
-                .font(PipiTokens.fontBody)
-                .lineLimit(2...4)
-                .padding(14)
-                .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(PipiTokens.borderSubtle, lineWidth: 1))
-
-            Spacer()
-
-            Button {
-                let clean = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !clean.isEmpty else { return }
-                _ = store.createBoardThread(
-                    channelSlug: newTaskChannel,
-                    title: clean,
-                    kind: .task,
-                    priority: newTaskPriority,
-                    author: PipiBoardActorRef(id: "human:ios", name: s.t("我", "Owner"), kind: .human)
-                )
-                newTaskTitle = ""
-                tasksSegment = 1
-                selectedTab = .tasks
-                showNewBoardTaskSheet = false
-                triggerHaptic(.success)
-            } label: {
-                Text(s.t("发布任务", "Post task"))
-                    .font(PipiTokens.fontSubheadline)
-                    .foregroundStyle(PipiTokens.textInverse)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 48)
-                    .background(PipiTokens.soulPrimary, in: Capsule())
+            .navigationTitle(s.t("新建任务", "New Task"))
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(s.cancel) { showNewBoardTaskSheet = false }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(s.t("发布", "Post")) {
+                        let clean = newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !clean.isEmpty else { return }
+                        _ = store.createBoardThread(
+                            channelSlug: "inbox",
+                            title: clean,
+                            kind: .task,
+                            priority: .normal,
+                            author: PipiBoardActorRef(id: "human:ios", name: s.t("我", "Owner"), kind: .human)
+                        )
+                        newTaskTitle = ""
+                        selectedTab = .tasks
+                        showNewBoardTaskSheet = false
+                        PipiIOSWidgetBridge.syncWidgetsAndLiveActivity(from: store)
+                        triggerHaptic(.success)
+                    }
+                    .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
             }
-            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.97))
-            .disabled(newTaskTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
-        .padding(PipiTokens.spacing20)
-        .background(PipiTokens.bgCanvas.ignoresSafeArea())
     }
 
     private var addBotCatalogSheet: some View {
-        VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
-            Text(s.t("添加新伙伴", "Add companion"))
-                .font(PipiTokens.fontHeadline)
-                .foregroundStyle(PipiTokens.textPrimary)
-
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 12) {
+        NavigationStack {
+            List {
+                Section {
                     Button {
                         _ = store.openBotArchitectSession()
                         isInGroupRoom = false
@@ -2009,31 +1544,29 @@ public struct PipiIOSCompanionRootView: View {
                         showAddBotSheet = false
                         triggerHaptic(.success)
                     } label: {
-                        HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(s.t("定制专属助手（对话式引导）", "Design a custom companion"))
-                                    .font(PipiTokens.fontSubheadline)
-                                    .foregroundStyle(PipiTokens.textInverse)
-                                Text(s.t("聊几句你的目标，自动装配角色、规则与定时任务", "Describe your goal and build a tailored agent"))
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(s.t("对话定制专属助手", "Create custom agent"))
+                                    .font(PipiTokens.fontSubheadline.weight(.semibold))
+                                    .foregroundStyle(PipiTokens.textPrimary)
+                                Text(s.t("聊几句你的目标，自动装配角色与规则", "Describe your goal and auto-configure"))
                                     .font(PipiTokens.fontCaption)
-                                    .foregroundStyle(PipiTokens.textInverse.opacity(0.8))
+                                    .foregroundStyle(PipiTokens.textSecondary)
                             }
                             Spacer()
                             Image(systemName: "arrow.up.right")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(PipiTokens.textInverse)
+                                .foregroundStyle(PipiTokens.textMuted)
                         }
-                        .padding(PipiTokens.spacing16)
-                        .background(PipiTokens.soulPrimary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                     }
-                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.97))
+                }
 
+                Section(s.t("精选智能体", "Featured Agents")) {
                     ForEach(PipiBotMarketplaceCatalog.curatedBots) { item in
                         let installed = store.personas.contains(where: { $0.id == item.id })
                         HStack(spacing: 12) {
-                            VStack(alignment: .leading, spacing: 3) {
+                            VStack(alignment: .leading, spacing: 2) {
                                 Text(item.name(lang))
-                                    .font(PipiTokens.fontSubheadline)
+                                    .font(PipiTokens.fontSubheadline.weight(.medium))
                                     .foregroundStyle(PipiTokens.textPrimary)
                                 Text(item.tagline(lang))
                                     .font(PipiTokens.fontCaption)
@@ -2041,145 +1574,32 @@ public struct PipiIOSCompanionRootView: View {
                                     .lineLimit(2)
                             }
                             Spacer()
-                            Button {
+                            Button(installed ? s.t("打开", "Open") : s.t("添加", "Add")) {
                                 let bot = store.installMarketplaceBot(item)
                                 store.selectPersona(bot.id)
                                 isInGroupRoom = false
                                 selectedTab = .chat
                                 showAddBotSheet = false
                                 triggerHaptic(.success)
-                            } label: {
-                                Text(installed ? s.t("打开", "Open") : s.t("添加", "Add"))
-                                    .font(PipiTokens.fontCaption.weight(.medium))
-                                    .foregroundStyle(installed ? PipiTokens.textPrimary : PipiTokens.textInverse)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 7)
-                                    .background(installed ? PipiTokens.bgSurface : PipiTokens.soulPrimary, in: Capsule())
                             }
-                            .buttonStyle(PipiPressButtonStyle(pressedScale: 0.95))
+                            .buttonStyle(.bordered)
                         }
-                        .padding(PipiTokens.spacing16)
-                        .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }
                 }
             }
+            .navigationTitle(s.newBot)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(s.close) { showAddBotSheet = false }
+                }
+            }
         }
-        .padding(PipiTokens.spacing20)
-        .background(PipiTokens.bgCanvas.ignoresSafeArea())
     }
 
     // MARK: - Helpers
-
-    /// Editorial Apple / Claude Markdown renderer: proper hanging-indent bullet lists,
-    /// subtle inline code pills, and calm paragraph breathing rhythm.
-    @ViewBuilder
-    private func iosFormattedMessageText(_ raw: String) -> some View {
-        let lines = raw.components(separatedBy: .newlines)
-        VStack(alignment: .leading, spacing: 7) {
-            ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                let trimmed = line.trimmingCharacters(in: .whitespaces)
-                if trimmed.isEmpty {
-                    Spacer().frame(height: 2)
-                } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("• ") || trimmed.hasPrefix("* ") {
-                    let bodyText = String(trimmed.dropFirst(2))
-                    HStack(alignment: .firstTextBaseline, spacing: 9) {
-                        Circle()
-                            .fill(PipiTokens.textMuted.opacity(0.65))
-                            .frame(width: 4.5, height: 4.5)
-                            .offset(y: -2)
-                        iosInlineStyledText(bodyText)
-                    }
-                } else {
-                    iosInlineStyledText(trimmed)
-                }
-            }
-        }
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func iosInlineStyledText(_ text: String) -> some View {
-        let styled: AttributedString = {
-            guard var attr = try? AttributedString(
-                markdown: text,
-                options: AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-            ) else {
-                return AttributedString(text)
-            }
-            for run in attr.runs {
-                if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                    attr[run.range].font = PipiTokens.fontMonoSmall
-                    attr[run.range].backgroundColor = PipiTokens.inlineCodeBg
-                }
-            }
-            return attr
-        }()
-        return Text(styled)
-            .font(PipiTokens.fontBody)
-            .foregroundStyle(PipiTokens.textPrimary)
-            .lineSpacing(5)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private var timeOfDayGreeting: String {
-        let hour = Calendar.current.component(.hour, from: Date())
-        switch hour {
-        case 5..<12: return s.t("早安，今天先从哪件开始？", "Good morning")
-        case 12..<18: return s.t("下午好，有什么交给我办？", "Good afternoon")
-        default: return s.t("晚上好，随时为你待命", "Good evening")
-        }
-    }
-
-    private func segmentPill(title: String, isSelected: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(PipiTokens.fontCaption.weight(isSelected ? .medium : .regular))
-                .foregroundStyle(isSelected ? PipiTokens.textPrimary : PipiTokens.textSecondary)
-                .frame(maxWidth: .infinity)
-                .frame(height: 32)
-                .background(isSelected ? PipiTokens.bgCanvas : Color.clear, in: Capsule())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func boardFilterChip(slug: String?, title: String) -> some View {
-        let selected = boardChannelFilter == slug
-        return Button {
-            withAnimation(PipiMotion.press) { boardChannelFilter = slug }
-            triggerHaptic(.light)
-        } label: {
-            Text(title)
-                .font(PipiTokens.fontCaption.weight(selected ? .medium : .regular))
-                .foregroundStyle(selected ? PipiTokens.textInverse : PipiTokens.textSecondary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(selected ? PipiTokens.soulPrimary : PipiTokens.bgCanvas, in: Capsule())
-                .overlay(Capsule().stroke(selected ? Color.clear : PipiTokens.sheetBorder, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func npuCapabilityRow(title: String, ready: Bool) -> some View {
-        HStack(spacing: 8) {
-            Circle()
-                .fill(ready ? PipiTokens.stateSuccess : PipiTokens.textMuted.opacity(0.45))
-                .frame(width: 6, height: 6)
-            Text(title)
-                .font(PipiTokens.fontCaption)
-                .foregroundStyle(PipiTokens.textPrimary)
-            Spacer()
-            Text(ready ? s.t("已就绪", "Ready") : s.t("云端回退", "Cloud"))
-                .font(PipiTokens.fontMicro)
-                .foregroundStyle(PipiTokens.textMuted)
-        }
-    }
-
-    private func settingsCardGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            content()
-        }
-        .pipiAppleCard(cornerRadius: 16, elevated: false)
-    }
 
     private var iosModelFormFields: some View {
         VStack(alignment: .leading, spacing: PipiTokens.spacing12) {
@@ -2209,6 +1629,30 @@ public struct PipiIOSCompanionRootView: View {
                 .padding(PipiTokens.spacing12)
                 .background(PipiTokens.bgSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
+    }
+
+    private func deviceIcon(for platform: String) -> String {
+        let lower = platform.lowercased()
+        if lower.contains("mac") || lower.contains("darwin") { return "laptopcomputer" }
+        if lower.contains("ios") || lower.contains("iphone") { return "iphone" }
+        if lower.contains("ipad") { return "ipad" }
+        if lower.contains("linux") || lower.contains("cloud") { return "server.rack" }
+        return "desktopcomputer"
+    }
+
+    private var timeOfDayGreeting: String {
+        let hour = Calendar.current.component(.hour, from: Date())
+        switch hour {
+        case 5..<12: return s.t("早安", "Good morning")
+        case 12..<18: return s.t("下午好", "Good afternoon")
+        default: return s.t("晚上好", "Good evening")
+        }
+    }
+
+    private func copyToPasteboard(_ text: String) {
+        #if os(iOS)
+        UIPasteboard.general.string = text
+        #endif
     }
 
     public enum HapticKind: Sendable {

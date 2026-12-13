@@ -1,8 +1,17 @@
 import Foundation
 import PipiBotKit
+@_exported import PipiLiveActivityModel
 
 #if canImport(AppIntents)
 import AppIntents
+#endif
+
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
+
+#if canImport(ActivityKit) && os(iOS)
+import ActivityKit
 #endif
 
 #if canImport(UserNotifications)
@@ -144,6 +153,8 @@ public enum PipiIOSWidgetBridge {
     @MainActor
     public static func snapshot(from store: PipiAppStore) -> PipiIOSLiveActivitySnapshot {
         let meta = PipiProceduralAvatarEngine.metadata(for: store.avatarEngine.state)
+        let accountOnline = store.accountClient.devices.filter(\.isOnline).count
+        let onlineNodes = max(accountOnline, store.onlineFleetCount)
         return PipiIOSLiveActivitySnapshot(
             avatarState: store.avatarEngine.state,
             expression: meta.expression,
@@ -152,9 +163,66 @@ public enum PipiIOSWidgetBridge {
             pendingDecisionsCount: store.pendingDecisions.count,
             tunnelRttMs: store.tunnelStatus.tunnelRttMs,
             understandingScorePct: store.understandingScore.overall,
-            onlineNodesCount: store.onlineFleetCount,
+            onlineNodesCount: onlineNodes,
             updatedAt: ISO8601DateFormatter().string(from: Date())
         )
+    }
+
+    @MainActor
+    public static func sharedWidgetSnapshot(from store: PipiAppStore) -> PipiWidgetSharedSnapshot {
+        let s = store.strings
+        let lang = store.resolvedLanguage
+        let devices = store.accountClient.devices
+        let onlineDevices = devices.filter(\.isOnline)
+        let onlineCount = onlineDevices.count
+        let totalCount = devices.count
+        let pendingCount = store.pendingDecisions.count + store.boardNeedsYouThreads.count
+        let activeTasksCount = store.activeRuns.count + store.boardThreads.filter { $0.status == .claimed }.count
+        let isBusy = store.isGeneratingReply || activeTasksCount > 0
+        let primaryDevice = onlineDevices.first?.name ?? devices.first?.name ?? s.t("本机", "This iPhone")
+
+        let statusTitle: String
+        let statusDetail: String
+        if pendingCount > 0 {
+            statusTitle = s.t("\(pendingCount) 项待确认", "\(pendingCount) Needs You")
+            statusDetail = store.pendingDecisions.first?.title ?? s.t("轻点查看并滑动确认", "Tap to review and approve")
+        } else if isBusy {
+            statusTitle = s.t("执行中", "Working")
+            statusDetail = store.generatingStatusText?.isEmpty == false
+                ? (store.generatingStatusText ?? "")
+                : s.t("\(activeTasksCount) 项任务正在推进", "\(activeTasksCount) active task(s)")
+        } else if onlineCount > 0 {
+            statusTitle = s.t("设备在线", "Online")
+            statusDetail = s.t("\(onlineCount) 台设备已连接 · 随时响应", "\(onlineCount) device(s) connected")
+        } else {
+            statusTitle = s.t("待命", "Ready")
+            statusDetail = s.t("说出目标，交给 \(store.activePersona.name(lang))", "Tell \(store.activePersona.name(lang)) your goal")
+        }
+
+        return PipiWidgetSharedSnapshot(
+            agentName: store.activePersona.name(lang),
+            statusTitle: statusTitle,
+            statusDetail: statusDetail,
+            pendingCount: pendingCount,
+            onlineDevicesCount: onlineCount,
+            totalDevicesCount: totalCount,
+            activeTasksCount: activeTasksCount,
+            primaryDeviceName: primaryDevice,
+            isBusy: isBusy,
+            updatedAt: Date()
+        )
+    }
+
+    @MainActor
+    public static func syncWidgetsAndLiveActivity(from store: PipiAppStore) {
+        let legacy = snapshot(from: store)
+        try? saveSnapshot(legacy)
+        let shared = sharedWidgetSnapshot(from: store)
+        PipiWidgetSharedStore.save(shared)
+        #if canImport(WidgetKit) && os(iOS)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+        PipiLiveActivityCoordinator.shared.syncIfActiveOrNeeded(snapshot: shared, accountLabel: store.accountClient.currentUser?.displayName ?? "PiPiBot")
     }
 
     public static func saveSnapshot(
@@ -175,6 +243,123 @@ public enum PipiIOSWidgetBridge {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? JSONDecoder().decode(PipiIOSLiveActivitySnapshot.self, from: data)
     }
+}
+
+@MainActor
+@Observable
+public final class PipiLiveActivityCoordinator {
+    public static let shared = PipiLiveActivityCoordinator()
+
+    public private(set) var isActive: Bool = false
+    public var autoShowOnActivity: Bool = true
+
+    private init() {
+        refreshActiveFlag()
+    }
+
+    public var isSupported: Bool {
+        #if canImport(ActivityKit) && os(iOS)
+        return ActivityAuthorizationInfo().areActivitiesEnabled
+        #else
+        return false
+        #endif
+    }
+
+    public func refreshActiveFlag() {
+        #if canImport(ActivityKit) && os(iOS)
+        isActive = !Activity<PipiLiveActivityAttributes>.activities.isEmpty
+        #else
+        isActive = false
+        #endif
+    }
+
+    public func syncIfActiveOrNeeded(snapshot: PipiWidgetSharedSnapshot, accountLabel: String) {
+        #if canImport(ActivityKit) && os(iOS)
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
+            isActive = false
+            return
+        }
+        let state = makeContentState(from: snapshot)
+        if !Activity<PipiLiveActivityAttributes>.activities.isEmpty {
+            Task.detached {
+                for act in Activity<PipiLiveActivityAttributes>.activities {
+                    await act.update(ActivityContent(state: state, staleDate: Date().addingTimeInterval(600)))
+                }
+            }
+            isActive = true
+        } else if autoShowOnActivity && (snapshot.isBusy || snapshot.pendingCount > 0) {
+            start(snapshot: snapshot, accountLabel: accountLabel)
+        }
+        #else
+        _ = snapshot
+        _ = accountLabel
+        #endif
+    }
+
+    public func togglePinned(snapshot: PipiWidgetSharedSnapshot, accountLabel: String) {
+        #if canImport(ActivityKit) && os(iOS)
+        if !Activity<PipiLiveActivityAttributes>.activities.isEmpty {
+            endAll()
+        } else {
+            start(snapshot: snapshot, accountLabel: accountLabel)
+        }
+        #else
+        _ = snapshot
+        _ = accountLabel
+        #endif
+    }
+
+    public func start(snapshot: PipiWidgetSharedSnapshot, accountLabel: String) {
+        #if canImport(ActivityKit) && os(iOS)
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let attrs = PipiLiveActivityAttributes(accountLabel: accountLabel)
+        let state = makeContentState(from: snapshot)
+        do {
+            _ = try Activity<PipiLiveActivityAttributes>.request(
+                attributes: attrs,
+                content: ActivityContent(state: state, staleDate: Date().addingTimeInterval(1800)),
+                pushType: nil
+            )
+            isActive = true
+        } catch {
+            refreshActiveFlag()
+        }
+        #else
+        _ = snapshot
+        _ = accountLabel
+        #endif
+    }
+
+    public func endAll() {
+        #if canImport(ActivityKit) && os(iOS)
+        Task.detached {
+            for act in Activity<PipiLiveActivityAttributes>.activities {
+                await act.end(nil, dismissalPolicy: .immediate)
+            }
+            await MainActor.run {
+                self.isActive = false
+            }
+        }
+        #endif
+    }
+
+    #if canImport(ActivityKit) && os(iOS)
+    private func makeContentState(from snapshot: PipiWidgetSharedSnapshot) -> PipiLiveActivityAttributes.ContentState {
+        PipiLiveActivityAttributes.ContentState(
+            agentName: snapshot.agentName,
+            statusTitle: snapshot.statusTitle,
+            statusDetail: snapshot.statusDetail,
+            pendingCount: snapshot.pendingCount,
+            onlineDevicesCount: snapshot.onlineDevicesCount,
+            totalDevicesCount: snapshot.totalDevicesCount,
+            activeTasksCount: snapshot.activeTasksCount,
+            primaryDeviceName: snapshot.primaryDeviceName,
+            isBusy: snapshot.isBusy,
+            progress: snapshot.isBusy ? 0.62 : nil,
+            updatedAt: snapshot.updatedAt
+        )
+    }
+    #endif
 }
 
 // MARK: - 3. Actionable Lock-Screen Notifications (UNUserNotificationCenter)

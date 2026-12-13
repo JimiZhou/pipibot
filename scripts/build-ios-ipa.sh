@@ -56,6 +56,80 @@ if [[ -d "$PRODUCTS_DIR/PipiBotIOSUI.appintents" ]]; then
   cp -R "$PRODUCTS_DIR/PipiBotIOSUI.appintents/"* "$APP_BUNDLE/Metadata.appintents/" 2>/dev/null || true
 fi
 
+# Compile and embed real iOS WidgetKit + ActivityKit Extension (Home Screen, Lock Screen & Dynamic Island)
+WIDGET_SRC="$APPLE_DIR/Widgets/PipiBotWidgets.swift"
+if [[ -f "$WIDGET_SRC" ]]; then
+  echo "==> Building PipiBotWidgets.appex (WidgetKit + Dynamic Island)..."
+  IOS_SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+  WIDGET_APPEX="$APP_BUNDLE/PlugIns/PipiBotWidgets.appex"
+  mkdir -p "$WIDGET_APPEX"
+  WIDGET_TMP="$STAGE_DIR/.widget-build"
+  mkdir -p "$WIDGET_TMP"
+  xcrun --sdk iphoneos swiftc \
+    -O \
+    -target arm64-apple-ios17.0 \
+    -sdk "$IOS_SDK" \
+    -parse-as-library \
+    -application-extension \
+    -module-name PipiLiveActivityModel \
+    -emit-module-path "$WIDGET_TMP/PipiLiveActivityModel.swiftmodule" \
+    -emit-object \
+    "$APPLE_DIR/Sources/PipiLiveActivityModel/PipiLiveActivityAttributes.swift" \
+    -o "$WIDGET_TMP/PipiLiveActivityModel.o"
+
+  xcrun --sdk iphoneos swiftc \
+    -O \
+    -target arm64-apple-ios17.0 \
+    -sdk "$IOS_SDK" \
+    -parse-as-library \
+    -application-extension \
+    -I "$WIDGET_TMP" \
+    -F "$IOS_SDK/System/Library/Frameworks" \
+    -framework WidgetKit \
+    -framework SwiftUI \
+    -framework ActivityKit \
+    -framework Foundation \
+    -Xlinker -e -Xlinker _NSExtensionMain \
+    "$WIDGET_SRC" \
+    "$WIDGET_TMP/PipiLiveActivityModel.o" \
+    -o "$WIDGET_APPEX/PipiBotWidgets"
+  chmod +x "$WIDGET_APPEX/PipiBotWidgets"
+
+  cat > "$WIDGET_APPEX/Info.plist" <<'WPLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>PiPiBot 小组件</string>
+  <key>CFBundleExecutable</key>
+  <string>PipiBotWidgets</string>
+  <key>CFBundleIdentifier</key>
+  <string>ai.pipibot.ios.widgets</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>CFBundleName</key>
+  <string>PipiBotWidgets</string>
+  <key>CFBundlePackageType</key>
+  <string>XPC!</string>
+  <key>CFBundleShortVersionString</key>
+  <string>0.15.0</string>
+  <key>CFBundleVersion</key>
+  <string>15</string>
+  <key>MinimumOSVersion</key>
+  <string>17.0</string>
+  <key>NSExtension</key>
+  <dict>
+    <key>NSExtensionPointIdentifier</key>
+    <string>com.apple.widgetkit-extension</string>
+  </dict>
+</dict>
+</plist>
+WPLIST
+fi
+
 cat > "$APP_BUNDLE/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -133,6 +207,10 @@ cat > "$APP_BUNDLE/Info.plist" <<'PLIST'
   <dict/>
   <key>NSSupportsLiveActivities</key>
   <true/>
+  <key>NSSupportsLiveActivitiesFrequentUpdates</key>
+  <true/>
+  <key>NSPhotoLibraryUsageDescription</key>
+  <string>PiPiBot accesses photos you select to analyze text and visual content privately.</string>
   <key>NSLocalNetworkUsageDescription</key>
   <string>连接你的 PiPiBot 设备，直接传输任务和执行结果。</string>
   <key>NSAppTransportSecurity</key>

@@ -13,6 +13,10 @@ let package = Package(
             targets: ["PipiBotKit"]
         ),
         .library(
+            name: "PipiLiveActivityModel",
+            targets: ["PipiLiveActivityModel"]
+        ),
+        .library(
             name: "PipiBotIOSUI",
             targets: ["PipiBotIOSUI"]
         ),
@@ -30,8 +34,11 @@ let package = Package(
             name: "PipiBotKit"
         ),
         .target(
+            name: "PipiLiveActivityModel"
+        ),
+        .target(
             name: "PipiBotIOSUI",
-            dependencies: ["PipiBotKit"]
+            dependencies: ["PipiBotKit", "PipiLiveActivityModel"]
         ),
         .executableTarget(
             name: "PipiBotMacApp",

@@ -689,31 +689,31 @@ public struct PipiSettingsView: View {
     private var defaultRoutingDisplayName: String {
         switch defaultRoutingSelection.wrappedValue {
         case .auto:
-            return s.t("自动选择默认模型", "Auto Default Model")
+            return s.t("自动选择", "Automatic")
         case .llm(let pid):
             if let cfg = store.readyLLMProviders.first(where: { $0.id == pid }) {
                 return "\(cfg.name) · \(cfg.modelId)"
             }
-            return s.t("自动选择默认模型", "Auto Default Model")
+            return s.t("自动选择", "Automatic")
         case .localAgent:
-            return s.t("自动选择默认模型", "Auto Default Model")
+            return s.t("自动选择", "Automatic")
         }
     }
 
     private var aiEngineTab: some View {
         VStack(alignment: .leading, spacing: PipiTokens.spacing20) {
             // Group 1: Built-in PiPi Engine + Backing LLM Strategy
-            settingsGroup(title: s.t("默认执行引擎", "Default Execution Engine")) {
+            settingsGroup(title: s.t("默认设置", "Defaults")) {
                 HStack(spacing: PipiTokens.spacing12) {
                     HStack(spacing: 6) {
-                        Text(s.t("核心智能体引擎", "Core Agent Engine"))
+                        Text(s.t("助手引擎", "Assistant Engine"))
                             .font(PipiTokens.fontSubheadline.weight(.medium))
                             .foregroundStyle(PipiTokens.textPrimary)
                         PipiInfoHelpButton(
-                            title: s.t("PiPi 内置引擎（基于 Pi 内核）", "PiPi Built-in Engine (pi Core)"),
+                            title: s.t("内置引擎", "Built-in Engine"),
                             message: s.t(
-                                "PiPi 是以 pi 为底层的内置智能体执行引擎，负责工具调用、上下文记忆与多助手协同；Claude Code / Codex / OpenCode 作为外部协作 Agent 由 PiPi 按需调用。",
-                                "PiPi is the built-in agent engine powered by pi core. External CLI agents (Claude Code, Codex, OpenCode) are invoked on demand by PiPi rather than replacing it."
+                                "PiPi 可以调用已启用的 Codex、Claude Code 等工具。",
+                                "PiPi can call enabled tools such as Codex and Claude Code."
                             )
                         )
                     }
@@ -722,7 +722,7 @@ public struct PipiSettingsView: View {
                         Circle()
                             .fill(PipiTokens.stateSuccess)
                             .frame(width: 6, height: 6)
-                        Text(s.t("PiPi（内置 Pi 引擎）", "PiPi (Built-in pi Core)"))
+                        Text(s.t("PiPi（内置）", "PiPi (Built-in)"))
                             .font(PipiTokens.fontCaption.weight(.semibold))
                             .foregroundStyle(PipiTokens.textPrimary)
                     }
@@ -742,12 +742,12 @@ public struct PipiSettingsView: View {
 
                 HStack {
                     HStack(spacing: 6) {
-                        Text(s.t("默认驱动模型", "Default Backing Model"))
+                        Text(s.t("默认模型", "Default Model"))
                             .font(PipiTokens.fontSubheadline.weight(.medium))
                             .foregroundStyle(PipiTokens.textPrimary)
                         PipiInfoHelpButton(
-                            title: s.t("默认驱动模型", "Default Backing Model"),
-                            message: s.t("为 PiPi 内置引擎选择默认使用的云端或本地大模型；助手未单独覆盖时均使用该模型。", "Select the default cloud or local LLM powering the built-in PiPi engine.")
+                            title: s.t("默认模型", "Default Model"),
+                            message: s.t("没有指定模型的助手会用这里的设置。", "Assistants without a model of their own use this setting.")
                         )
                     }
                     Spacer(minLength: PipiTokens.spacing12)
@@ -756,9 +756,9 @@ public struct PipiSettingsView: View {
                             defaultRoutingSelection.wrappedValue = .auto
                         } label: {
                             if defaultRoutingSelection.wrappedValue == .auto {
-                                Label(s.t("自动选择默认模型", "Auto Default Model"), systemImage: "checkmark")
+                                Label(s.t("自动选择", "Automatic"), systemImage: "checkmark")
                             } else {
-                                Text(s.t("自动选择默认模型", "Auto Default Model"))
+                                Text(s.t("自动选择", "Automatic"))
                             }
                         }
                         if !store.readyLLMProviders.isEmpty {
@@ -831,7 +831,7 @@ public struct PipiSettingsView: View {
 
             // Group 3: Cloud & Custom LLM APIs
             settingsGroup(
-                title: s.t("云端与自定义模型", "Cloud & Custom Models"),
+                title: s.t("云端模型", "Cloud Models"),
                 trailing: {
                     PipiActionButton(s.t("添加模型", "Add Model"), systemImage: "plus", tone: .primary, density: .desktopCompact) {
                         openNewModelEditor()
@@ -843,7 +843,7 @@ public struct PipiSettingsView: View {
                         Image(systemName: "cpu")
                             .font(.system(size: 15))
                             .foregroundStyle(PipiTokens.textMuted)
-                        Text(s.t("尚未配置云端模型，可直接点击上方「添加模型」或拉起本地模型。", "No cloud model added yet. Add a model or launch a local platform above."))
+                        Text(s.t("还没有云端模型。", "No cloud models yet."))
                             .font(PipiTokens.fontCaption)
                             .foregroundStyle(PipiTokens.textSecondary)
                         Spacer()
@@ -962,14 +962,11 @@ public struct PipiSettingsView: View {
             settingsDisclosureCard(
                 icon: "terminal",
                 title: s.localAgents,
-                summary: s.t("已挂载 \(store.usableLocalAgents.count) 项 · 由 PiPi 按需委派执行代码与终端任务", "\(store.usableLocalAgents.count) mounted · Invoked on demand by PiPi"),
+                summary: s.t("\(store.usableLocalAgents.count) 个可用", "\(store.usableLocalAgents.count) available"),
                 isExpanded: $showLocalCLIAgentsSection
             ) {
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
-                        Text(s.t("PiPi 可根据任务需要主动调度已启用的 Codex / Claude Code / OpenCode，也支持用自然语言或 /codex 直接调用。", "PiPi proactively delegates coding & terminal tasks to enabled Codex / Claude Code / OpenCode without needing /codex."))
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textSecondary)
                         Spacer()
                         PipiActionButton(s.rescanAgents, systemImage: "arrow.clockwise", tone: .ghost, density: .desktopCompact) {
                             Task { await store.refreshLocalAgents() }
@@ -981,13 +978,14 @@ public struct PipiSettingsView: View {
                     settingsRowDivider
 
                     HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(s.t("允许 PiPi 主动调用命令行 Agent", "Proactive CLI Sub-Agent Delegation"))
+                        HStack(spacing: 6) {
+                            Text(s.t("自动调用编程工具", "Use Coding Tools Automatically"))
                                 .font(PipiTokens.fontSubheadline.weight(.medium))
                                 .foregroundStyle(PipiTokens.textPrimary)
-                            Text(s.t("遇到本地代码检查、测试或终端任务时，无需输入 /codex，由 PiPi 主动调起并受安全审计护栏保护。", "Automatically dispatches repo/terminal tasks to Codex or Claude Code under Safety Guardrail review."))
-                                .font(PipiTokens.fontCaption)
-                                .foregroundStyle(PipiTokens.textSecondary)
+                            PipiInfoHelpButton(
+                                title: s.t("编程工具", "Coding Tools"),
+                                message: s.t("写代码或运行测试时，PiPi 可调用下面已启用的工具。", "PiPi can use the enabled tools below to edit code or run tests.")
+                            )
                         }
                         Spacer(minLength: PipiTokens.spacing12)
                         Toggle("", isOn: Binding(
@@ -1051,10 +1049,10 @@ public struct PipiSettingsView: View {
             // Group 5 (Collapsible Advanced): Loopback Unified Gateway & Isolated CLI Injection
             settingsDisclosureCard(
                 icon: "slider.horizontal.3",
-                title: s.t("高级：本地统一网关与 CLI 隔离注入", "Advanced: Loopback Gateway & CLI Overlays"),
+                title: s.t("高级模型设置", "Advanced Model Settings"),
                 summary: store.localGatewayStatus.isRunning
                     ? s.t("网关运行中 · \(store.localGatewayStatus.origin)", "Gateway running · \(store.localGatewayStatus.origin)")
-                    : s.t("本机回环 OpenAI/Anthropic 兼容网关 · 外部工具环境变量注入", "Loopback OpenAI/Anthropic gateway · Isolated CLI overlays"),
+                    : s.t("本地网关未运行", "Local gateway is off"),
                 isExpanded: $showAdvancedLocalRuntime
             ) {
                 localUnifiedGatewaySection
@@ -1070,7 +1068,7 @@ public struct PipiSettingsView: View {
 
     private var subscriptionAccountPoolSection: some View {
         settingsGroup(
-            title: s.t("订阅与国内 / OpenAI 兼容多账号叠加池", "Stacked Subscription & API Account Pool"),
+            title: s.t("订阅与 API 账号", "Subscriptions & API Accounts"),
             trailing: {
                 Menu {
                     ForEach(PipiSubscriptionPoolStrategy.allCases) { strategy in
@@ -1107,16 +1105,8 @@ public struct PipiSettingsView: View {
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
-                    Text(
-                        s.t(
-                            "支持复用已付费的 Claude / ChatGPT 订阅，同时支持叠加 DeepSeek、Kimi、智谱 GLM、通义千问、MiniMax、火山方舟、硅基流动及任意第三方 OpenAI 兼容接口的多个账号/Key；单号限流或余额不足时自动无缝切换。",
-                            "Stack paid Claude/ChatGPT CLI subscriptions alongside Mainland China providers (DeepSeek, Kimi, Zhipu GLM, Qwen, MiniMax, Volcengine Ark, SiliconFlow) and any OpenAI-compatible relay with automatic failover on 429/quota errors."
-                        )
-                    )
-                    .font(PipiTokens.fontCaption)
-                    .foregroundStyle(PipiTokens.textSecondary)
-
                     HStack(spacing: PipiTokens.spacing8) {
+                        PipiInfoHelpButton(title: s.t("账号切换", "Account switching"), message: s.t("添加多个账号后，当前账号遇到用量限制时可切换。", "With multiple accounts, PiPiBot can switch when one reaches its limit."))
                         Picker("", selection: $newSubProvider) {
                             ForEach(PipiSubscriptionProviderKind.allCases) { prov in
                                 Text(prov.localizedName(lang)).tag(prov)
@@ -1131,8 +1121,8 @@ public struct PipiSettingsView: View {
 
                         TextField(
                             newSubProvider.isOpenAICompatibleApiPool
-                                ? s.t("账号/Key 备注（如 DeepSeek 主号 / 中转站 #2）", "Account/Key label (e.g. DeepSeek Key #2)")
-                                : s.t("账号备注（如 Claude Max #2 / 工作号）", "Account label (e.g. Claude Max #2)"),
+                                ? s.t("API 账号备注", "API account label")
+                                : s.t("订阅账号备注", "Subscription label"),
                             text: $newSubLabel
                         )
                         .textFieldStyle(.roundedBorder)
@@ -1302,20 +1292,12 @@ public struct PipiSettingsView: View {
         let deployCmd = "docker compose -f deploy/cloud/docker-compose.yml up -d"
 
         return settingsGroup(
-            title: s.t("24/7 云端团队主机与独立浏览器", "24/7 Cloud Brigade Host & Isolated Browsers")
+            title: s.t("云端主机", "Cloud Host")
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: PipiTokens.spacing12) {
-                    Text(
-                        s.t(
-                            "将 AI 队友团队托管在 24/7 云端主机（Docker / VPS / Fly.io），即使合上 Mac 也能持续运行；云端模式下每位队友拥有独立 Chromium 浏览器档案，适配小红书、微信公众号、抖音、微博、知乎、B站、即刻及 LinkedIn、Reddit、X 等平台。",
-                            "Run your AI teammate team 24/7 on a cloud host (Docker / VPS / Fly.io) even when your Mac sleeps. Each teammate gets an isolated persistent Chromium browser for Xiaohongshu, WeChat MP, Douyin, Weibo, Zhihu, Bilibili, Jike, LinkedIn, Reddit, and X."
-                        )
-                    )
-                    .font(PipiTokens.fontCaption)
-                    .foregroundStyle(PipiTokens.textSecondary)
-
                     HStack(spacing: PipiTokens.spacing8) {
+                        PipiInfoHelpButton(title: s.t("云端主机", "Cloud Host"), message: s.t("Mac 休眠时，云端助手仍可工作。每位云端助手可使用独立的浏览器。", "Cloud assistants can keep working while this Mac sleeps. Each can use a separate browser."))
                         TextField(
                             "http://127.0.0.1:4242",
                             text: $cloudBrigadeURLDraft
@@ -1323,7 +1305,7 @@ public struct PipiSettingsView: View {
                         .textFieldStyle(.roundedBorder)
 
                         SecureField(
-                            s.t("可选 Hub Token", "Optional Hub Token"),
+                            s.t("访问令牌（可选）", "Access token (optional)"),
                             text: $cloudBrigadeTokenDraft
                         )
                         .textFieldStyle(.roundedBorder)
@@ -1356,8 +1338,8 @@ public struct PipiSettingsView: View {
                         Text(
                             store.cloudBrigadeConfig.lastHealthSummary
                                 ?? s.t(
-                                    "当前配置：\(store.cloud24x7TeammatesCount) 位 24/7 云端队友 · \(store.isolatedBrowserTeammatesCount) 个独立浏览器",
-                                    "Configured: \(store.cloud24x7TeammatesCount) 24/7 cloud teammates · \(store.isolatedBrowserTeammatesCount) isolated browsers"
+                                    "\(store.cloud24x7TeammatesCount) 个云端助手",
+                                    "\(store.cloud24x7TeammatesCount) cloud assistants"
                                 )
                         )
                         .font(PipiTokens.fontCaption)
@@ -1380,7 +1362,7 @@ public struct PipiSettingsView: View {
                     Spacer()
                     #if os(macOS)
                     PipiActionButton(
-                        copiedCloudDeployCmd ? s.t("已复制", "Copied") : s.t("复制一键部署命令", "Copy deploy cmd"),
+                        copiedCloudDeployCmd ? s.t("已复制", "Copied") : s.t("复制部署命令", "Copy deploy cmd"),
                         systemImage: "doc.on.doc",
                         tone: .ghost,
                         density: .desktopCompact
@@ -1441,7 +1423,7 @@ public struct PipiSettingsView: View {
                     Image(systemName: "desktopcomputer")
                         .font(.system(size: 14))
                         .foregroundStyle(PipiTokens.textMuted)
-                    Text(s.t("未检测到已启动的本地模型平台，点击右上角「添加本地模型」进行智能规划部署或接入本地引擎。", "No running local platform detected. Click Add Local Model to plan & deploy or connect a local engine."))
+                    Text(s.t("还没有可用的本地模型。", "No local models available."))
                         .font(PipiTokens.fontCaption)
                         .foregroundStyle(PipiTokens.textSecondary)
                     Spacer()
@@ -1700,7 +1682,7 @@ public struct PipiSettingsView: View {
                         .clipShape(RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
 
                         // Planned Model & Engine Selection
-                        settingsGroup(title: s.t("选择部署模型与推理平台", "Model & Inference Platform")) {
+                        settingsGroup(title: s.t("模型和平台", "Model and Platform")) {
                             HStack(spacing: PipiTokens.spacing12) {
                                 Text(s.t("部署模型", "Model"))
                                     .font(PipiTokens.fontSubheadline.weight(.medium))
@@ -1747,7 +1729,7 @@ public struct PipiSettingsView: View {
                             settingsRowDivider
 
                             HStack(spacing: PipiTokens.spacing12) {
-                                Text(s.t("目标推理引擎", "Target Platform"))
+                                Text(s.t("运行平台", "Platform"))
                                     .font(PipiTokens.fontSubheadline.weight(.medium))
                                     .foregroundStyle(PipiTokens.textPrimary)
                                 Spacer()
@@ -1875,7 +1857,7 @@ public struct PipiSettingsView: View {
                         }
                     } else {
                         // Option 2: Connect Existing Local Platform or Custom Loopback Server
-                        settingsGroup(title: s.t("接入已安装平台或自定义回环服务", "Connect Local Platform or Loopback Server")) {
+                        settingsGroup(title: s.t("连接本地平台", "Connect Local Platform")) {
                             HStack(spacing: PipiTokens.spacing12) {
                                 Text(s.t("本地平台", "Platform"))
                                     .font(PipiTokens.fontSubheadline.weight(.medium))
@@ -1922,7 +1904,7 @@ public struct PipiSettingsView: View {
                         HStack {
                             Spacer()
                             PipiActionButton(
-                                s.t("拉起并添加", "Launch & Add"),
+                                s.t("启动并添加", "Launch & Add"),
                                 systemImage: "play.fill",
                                 tone: .primary,
                                 density: .desktopCompact
@@ -2550,26 +2532,22 @@ public struct PipiSettingsView: View {
             // Section 3 (Collapsed): Advanced Multi-Machine Mesh & Local Bridge
             settingsDisclosureCard(
                 icon: "network",
-                title: s.t("高级：多机互联与本地桥接", "Advanced: Multi-Machine Mesh & Local Bridge"),
+                title: s.t("自建连接", "Custom Connections"),
                 summary: store.meshHubClient.isConnected
-                    ? s.t("已连接 Mesh Hub · 在线 \(store.meshHubClient.nodes.filter(\.isOnline).count) 台节点", "Mesh Hub connected · \(store.meshHubClient.nodes.filter(\.isOnline).count) nodes online")
-                    : s.t("面向开发者：连接 Linux / GPU 节点或本地 HTTP 桥接", "For power users: connect Linux/GPU nodes or local HTTP bridge"),
+                    ? s.t("\(store.meshHubClient.nodes.filter(\.isOnline).count) 台在线", "\(store.meshHubClient.nodes.filter(\.isOnline).count) online")
+                    : s.t("未连接自建服务", "No custom server connected"),
                 isExpanded: $showAdvancedMultiMachineMesh
             ) {
                 VStack(alignment: .leading, spacing: PipiTokens.spacing12) {
                     VStack(alignment: .leading, spacing: PipiTokens.spacing12) {
-                        Text(s.t("多机互联 Mesh Hub（Linux / Mac / GPU 节点）", "Multi-Machine Mesh Hub (Linux / Mac / GPU Nodes)"))
+                        Text(s.t("自建设备中心", "Device Hub"))
                             .font(PipiTokens.fontSubheadline.weight(.semibold))
                             .foregroundStyle(PipiTokens.textPrimary)
-
-                        Text(s.t("支持连接本机或自建 Linux VPS Hub，加入后的远程主机可直接参与对话与群聊 @协作。", "Connect to a local or self-hosted Linux VPS Hub so remote machines can join chats and @mentions."))
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textMuted)
 
                         HStack(spacing: PipiTokens.spacing8) {
                             TextField("http://127.0.0.1:4242", text: $meshHubURLDraft)
                                 .textFieldStyle(.roundedBorder)
-                            SecureField(s.t("可选 Hub Token", "Optional Hub Token"), text: $meshHubTokenDraft)
+                            SecureField(s.t("访问令牌（可选）", "Access token (optional)"), text: $meshHubTokenDraft)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 140)
                             PipiActionButton(
@@ -2588,7 +2566,7 @@ public struct PipiSettingsView: View {
                                 .frame(width: 7, height: 7)
                             Text(store.meshHubClient.isConnected
                                  ? s.t("已连接 · 在线节点 \(store.meshHubClient.nodes.filter(\.isOnline).count) 台", "Connected · \(store.meshHubClient.nodes.filter(\.isOnline).count) online nodes")
-                                 : (store.meshHubClient.lastError ?? s.t("未连接 Mesh Hub", "Mesh Hub offline")))
+                                 : (store.meshHubClient.lastError ?? s.t("未连接", "Disconnected")))
                                 .font(PipiTokens.fontCaption)
                                 .foregroundStyle(PipiTokens.textSecondary)
                             Spacer()
@@ -2691,12 +2669,12 @@ public struct PipiSettingsView: View {
     private var unifiedAccountSection: some View {
         let acct = store.accountClient
         return settingsGroup(
-            title: s.t("PiPiBot 统一账号与我的设备", "PiPiBot Account & My Devices"),
+            title: s.t("账号与设备", "Account & Devices"),
             trailing: {
                 if acct.isSignedIn {
                     HStack(spacing: 6) {
                         #if os(macOS)
-                        PipiActionButton(s.t("打开网页端", "Open Web"), systemImage: "safari", tone: .primary, density: .desktopCompact) {
+                        PipiActionButton(s.t("管理设备", "Manage Devices"), systemImage: "safari", tone: .primary, density: .desktopCompact) {
                             if let url = URL(string: "\(acct.relayOrigin)/login") {
                                 NSWorkspace.shared.open(url)
                             }
@@ -2720,21 +2698,16 @@ public struct PipiSettingsView: View {
                         Circle()
                             .fill(PipiTokens.stateSuccess)
                             .frame(width: 8, height: 8)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(user.email ?? user.displayName)
-                                .font(PipiTokens.fontSubheadline.weight(.semibold))
-                                .foregroundStyle(PipiTokens.textPrimary)
-                            Text(s.t("已自动接入 pipibot.jimizhou.com 免费加密中转 · 手机/网页端登录即可秒连", "Auto-connected to pipibot.jimizhou.com free E2EE relay"))
-                                .font(PipiTokens.fontCaption)
-                                .foregroundStyle(PipiTokens.textSecondary)
-                        }
+                        Text(user.email ?? user.displayName)
+                            .font(PipiTokens.fontSubheadline.weight(.semibold))
+                            .foregroundStyle(PipiTokens.textPrimary)
                         Spacer()
                     }
 
                     if !acct.devices.isEmpty {
                         settingsRowDivider
                         VStack(alignment: .leading, spacing: 6) {
-                            Text(s.t("账号下的设备（\(acct.devices.count) 台）", "Devices on Your Account (\(acct.devices.count))"))
+                            Text(s.t("我的设备（\(acct.devices.count)）", "My Devices (\(acct.devices.count))"))
                                 .font(PipiTokens.fontCaption.weight(.semibold))
                                 .foregroundStyle(PipiTokens.textSecondary)
 
@@ -2770,12 +2743,12 @@ public struct PipiSettingsView: View {
                         }
                     }
                 } else {
-                    Text(s.t("登录一次即可让 Mac 自动常驻免费加密中转，手机 iOS、网页端与 Linux/PC CLI 共用同一套账号与设备列表（聊天与文件绝不上传明文）。", "Sign in once so this Mac auto-connects to the free E2EE relay across Mac, iOS, Web, and CLI (zero plaintext stored on relay)."))
+                    Text(s.t("登录后，可从其他设备访问这台 Mac。", "Sign in to access this Mac from your other devices."))
                         .font(PipiTokens.fontCaption)
                         .foregroundStyle(PipiTokens.textSecondary)
 
                     HStack(spacing: PipiTokens.spacing8) {
-                        TextField(s.t("输入邮箱（QQ / 163 / 企业邮箱 / Gmail）", "Enter email address"), text: $accountEmailDraft)
+                        TextField(s.t("邮箱地址", "Email address"), text: $accountEmailDraft)
                             .textFieldStyle(.roundedBorder)
                         PipiActionButton(
                             accountOtpSent ? s.t("重新发送", "Resend") : s.t("获取验证码", "Send Code"),
@@ -2792,7 +2765,7 @@ public struct PipiSettingsView: View {
 
                     if accountOtpSent {
                         HStack(spacing: PipiTokens.spacing8) {
-                            TextField(s.t("输入 6 位邮箱验证码", "6-digit code"), text: $accountOtpDraft)
+                            TextField(s.t("6 位验证码", "6-digit code"), text: $accountOtpDraft)
                                 .textFieldStyle(.roundedBorder)
                             PipiActionButton(s.t("验证并登录", "Sign In"), tone: .primary, density: .desktopCompact) {
                                 Task {
@@ -3127,27 +3100,27 @@ public struct PipiSettingsView: View {
         }()
         let wxStatusText: String = {
             switch wxState {
-            case .connected(let botId, _, _):
-                return s.t("已绑定并在线（\(botId)）", "Connected (\(botId))")
+            case .connected:
+                return s.t("已连接", "Connected")
             case .requestingQR:
-                return s.t("正在申请微信绑定二维码...", "Requesting WeChat QR Code...")
+                return s.t("正在生成二维码…", "Getting QR code…")
             case .awaitingScan(_, _, let scanned):
                 return scanned
-                    ? s.t("已扫码，请在手机微信确认绑定", "Scanned · Confirm on WeChat")
-                    : s.t("等待手机微信扫码绑定", "Awaiting WeChat QR Scan")
+                    ? s.t("请在微信中确认", "Confirm in WeChat")
+                    : s.t("等待扫码", "Waiting for scan")
             case .sessionExpired(let msg):
                 return msg
             case .error(let msg):
                 return msg
             case .disconnected:
                 return store.wechatILinkManager.hasSavedCredentials
-                    ? s.t("已保存授权 · 未连接", "Credentials Saved · Disconnected")
+                    ? s.t("已绑定，未连接", "Linked, disconnected")
                     : s.t("未绑定微信", "Not Connected")
             }
         }()
 
         return settingsGroup(
-            title: s.t("微信远程助手（微信 iLink）", "WeChat Remote Assistant (WeChat iLink)"),
+            title: s.t("微信", "WeChat"),
             trailing: {
                 HStack(spacing: 6) {
                     if wxState.isConnected {
@@ -3205,11 +3178,8 @@ public struct PipiSettingsView: View {
                             .foregroundStyle(PipiTokens.textMuted)
                     }
                     PipiInfoHelpButton(
-                        title: s.t("微信 iLink 协议说明", "WeChat iLink Protocol"),
-                        message: s.t(
-                            "通过微信官方 iLink Bot 协议（ilinkai.weixin.qq.com）扫码授权。绑定后可直接在微信内收发消息、让 Mac 截屏/查短信/查邮件/执行打包，并接收图片、语音、视频和文件。",
-                            "Connects via official WeChat iLink Bot HTTP protocol. Chat with your Mac agents directly from WeChat and receive screenshots, voice clips, videos, and files."
-                        )
+                        title: s.t("微信连接", "WeChat Connection"),
+                        message: s.t("绑定后可在微信给 PiPiBot 发消息。发送「菜单」查看可用操作。", "Once linked, message PiPiBot in WeChat. Send 菜单 to see available actions.")
                     )
                 }
 
@@ -3219,18 +3189,9 @@ public struct PipiSettingsView: View {
                     HStack(alignment: .center, spacing: PipiTokens.spacing16) {
                         PipiQRCodeView(payload: qrContent, size: 148)
                         VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
-                            Text(scanned ? s.t("扫码成功，请在手机点击「确认」", "Scanned · Tap Confirm on WeChat") : s.t("使用手机微信扫一扫绑定", "Scan with WeChat to Bind"))
+                            Text(scanned ? s.t("请在微信中确认", "Confirm in WeChat") : s.t("用微信扫码", "Scan with WeChat"))
                                 .font(PipiTokens.fontSubheadline.weight(.semibold))
                                 .foregroundStyle(PipiTokens.textPrimary)
-                            Text(
-                                s.t(
-                                    "授权凭证仅加密保存在本机。绑定成功后无需任何公网配置，直接在微信即可远程调度这台 Mac。",
-                                    "Credentials are stored encrypted locally on this Mac. Once bound, control your Mac directly from WeChat."
-                                )
-                            )
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textSecondary)
-                            .fixedSize(horizontal: false, vertical: true)
 
                             HStack(spacing: PipiTokens.spacing8) {
                                 PipiActionButton(
@@ -3258,14 +3219,14 @@ public struct PipiSettingsView: View {
                 // Dialogue Mode Switch: Default 1v1 Main PiPiBot vs Prefix Group Mode
                 HStack(spacing: PipiTokens.spacing12) {
                     HStack(spacing: 6) {
-                        Text(s.t("微信对话模式", "WeChat Routing Mode"))
+                        Text(s.t("对话模式", "Chat Mode"))
                             .font(PipiTokens.fontSubheadline.weight(.medium))
                             .foregroundStyle(PipiTokens.textPrimary)
                         PipiInfoHelpButton(
-                            title: s.t("1v1 与群聊前缀模式", "1v1 vs Prefix Group Mode"),
+                            title: s.t("如何选择助手", "Choosing an Assistant"),
                             message: s.t(
-                                "默认 1v1 与主智能体对话；切换群聊模式后，系统通过【助手名称】消息前缀区分多位智能体，并支持 @助手名 或 @全体。",
-                                "Defaults to 1v1 main PiPiBot. Group Mode distinguishes multiple agents with 【AgentName】 prefixes and supports @mentions."
+                                "单聊使用指定助手。群聊中可用 @助手名 或 @全体。",
+                                "Direct chat uses one assistant. Group mode supports @mentions."
                             )
                         )
                     }
@@ -3285,7 +3246,7 @@ public struct PipiSettingsView: View {
                     wechatPrimaryBotPickerRow
                 } else {
                     VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
-                        Text(s.t("群聊参与智能体（按前缀【助手名称】区分回复）", "Group Participants (Distinguished by 【AgentName】 Prefix)"))
+                        Text(s.t("群聊助手", "Group Assistants"))
                             .font(PipiTokens.fontCaption.weight(.semibold))
                             .foregroundStyle(PipiTokens.textSecondary)
 
@@ -3315,16 +3276,13 @@ public struct PipiSettingsView: View {
                             .buttonStyle(.plain)
                         }
 
-                        Text(s.t("微信内自然语言引导：直接说「菜单」「创建bot」「切换bot」「切换会话」「切换项目」「进入群聊」「更多配置」「检查更新」，支持语音转文字、图片、附件与正在输入状态。", "In-WeChat natural language: say 菜单 / 创建bot / 切换bot / 切换会话 / 切换项目 / 进入群聊 / 更多配置 / 检查更新. Supports voice ASR, images, files, and typing indicator."))
-                            .font(PipiTokens.fontCaption)
-                            .foregroundStyle(PipiTokens.textMuted)
                     }
                 }
 
                 settingsRowDivider
 
                 HStack {
-                    Text(s.t("实时同步「正在输入」状态", "Sync Typing Indicator"))
+                    Text(s.t("显示正在输入", "Show Typing Status"))
                         .font(PipiTokens.fontCaption.weight(.medium))
                         .foregroundStyle(PipiTokens.textPrimary)
                     Spacer()
@@ -3340,7 +3298,7 @@ public struct PipiSettingsView: View {
                 }
 
                 HStack {
-                    Text(s.t("应用启动时自动恢复微信连接", "Auto-Reconnect WeChat on Launch"))
+                    Text(s.t("启动时连接微信", "Connect WeChat on Launch"))
                         .font(PipiTokens.fontCaption.weight(.medium))
                         .foregroundStyle(PipiTokens.textPrimary)
                     Spacer()

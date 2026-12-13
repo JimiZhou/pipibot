@@ -381,6 +381,7 @@ public struct PipiBotsHubView: View {
         let isHovered = hoveredBotId == bot.id
         let routineCount = store.routines.filter { $0.personaId == bot.id }.count
         let engineLabel = preferredEngineDisplayLabel(for: bot)
+        let latestSession = latestSession(for: bot)
 
         return VStack(alignment: .leading, spacing: 18) {
             Button {
@@ -416,6 +417,36 @@ public struct PipiBotsHubView: View {
             .buttonStyle(.plain)
 
             HStack(spacing: PipiTokens.spacing8) {
+                if let latestSession {
+                    PipiSessionStateDot(
+                        state: latestSession.state,
+                        accent: accent
+                    )
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.t("最近任务", "Latest task"))
+                            .font(PipiTokens.fontMicro)
+                            .foregroundStyle(PipiTokens.textMuted)
+                        Text(latestSession.title)
+                            .font(PipiTokens.fontCaption)
+                            .foregroundStyle(PipiTokens.textPrimary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 4)
+
+                    Text(store.relativeTimeLabel(for: latestSession.updatedAt))
+                        .font(PipiTokens.fontMicro)
+                        .monospacedDigit()
+                        .foregroundStyle(PipiTokens.textMuted)
+                } else {
+                    Color.clear
+                        .frame(width: 14, height: 14)
+                }
+            }
+            .frame(height: 34, alignment: .top)
+
+            HStack(spacing: PipiTokens.spacing8) {
                 let runtimeBadge = bot.runtimeMode == .local ? nil : bot.runtimeMode.label(lang)
                 let browserBadge: String? = bot.browserConfig.enabled
                     ? s.t("独立浏览器", "Isolated browser")
@@ -449,7 +480,6 @@ public struct PipiBotsHubView: View {
                     .buttonStyle(.plain)
                     .help(s.routinesTitle)
                     .accessibilityLabel(s.routinesTitle)
-                    .opacity(isHovered ? 1.0 : 0.55)
 
                     Menu {
                         Button {
@@ -491,20 +521,15 @@ public struct PipiBotsHubView: View {
                     .fixedSize()
                     .help(s.t("更多操作", "More actions"))
                     .accessibilityLabel(s.t("更多操作", "More actions"))
-                    .opacity(isHovered ? 1.0 : 0.55)
 
-                    Button {
+                    PipiActionButton(
+                        s.t("开始任务", "Start task"),
+                        systemImage: "arrow.up.right",
+                        tone: isHovered ? .primary : .secondary,
+                        density: .desktopCompact
+                    ) {
                         onOpenBotChat(bot)
-                    } label: {
-                        Image(systemName: "arrow.up.right")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(isHovered ? PipiTokens.textInverse : PipiTokens.textSecondary)
-                            .frame(width: 28, height: 28)
-                            .background(isHovered ? PipiTokens.soulPrimary : PipiTokens.bgSurface, in: Circle())
                     }
-                    .buttonStyle(.plain)
-                    .help(s.t("开始任务", "Start task"))
-                    .accessibilityLabel(s.t("开始任务", "Start task"))
                 }
             }
         }
@@ -585,6 +610,16 @@ public struct PipiBotsHubView: View {
         if collaboratingBotIds.contains(persona.id) { return .collaborating }
         if store.isPersonaRunning(persona.id) { return .working }
         return .idle
+    }
+
+    private func latestSession(for persona: PipiBotPersona) -> PipiConversation? {
+        store.conversations
+            .filter { $0.personaId == persona.id && !$0.isArchived }
+            .max { lhs, rhs in
+                let left = store.parseSessionDate(lhs.updatedAt) ?? store.parseSessionDate(lhs.createdAt) ?? .distantPast
+                let right = store.parseSessionDate(rhs.updatedAt) ?? store.parseSessionDate(rhs.createdAt) ?? .distantPast
+                return left < right
+            }
     }
 
     private func preferredEngineDisplayLabel(for persona: PipiBotPersona) -> String {

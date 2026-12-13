@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 APPLE_DIR="$REPO_ROOT/apps/apple"
-DIST_DIR="$REPO_ROOT/dist"
+DIST_DIR="${PIPIBOT_DIST_DIR:-$REPO_ROOT/dist}"
 APP_BUNDLE="$DIST_DIR/PiPiBot.app"
 # Remove legacy lowercase bundle if present to prevent duplicate app bundles
 rm -rf "$DIST_DIR/PipiBot.app"
@@ -99,6 +99,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
   <string>PiPiBot optionally collaborates with local macOS apps (Mail, Messages, Finder) during user-approved assistant tasks.</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>PiPiBot captures screenshots and short screen recordings when requested by the user across Mac, Remote PWA, or WeChat.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>连接你的 PiPiBot 设备，直接传输任务和执行结果。</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>
@@ -129,11 +131,24 @@ fi
 # Bundle self-contained embedded HTTP/SSE bridge runtime inside Contents/Resources/runtime
 RUNTIME_DIR="$APP_BUNDLE/Contents/Resources/runtime"
 mkdir -p "$RUNTIME_DIR/packages" "$RUNTIME_DIR/apps"
-for pkg in protocol core daemon; do
+for pkg in protocol core daemon relay; do
   if [[ -d "$REPO_ROOT/packages/$pkg" ]]; then
     cp -R "$REPO_ROOT/packages/$pkg" "$RUNTIME_DIR/packages/$pkg"
   fi
 done
+
+if [[ "${PIPIBOT_FLEET_ACCEPTANCE:-0}" == "1" ]]; then
+  FLEET_NODE="$(node -p 'process.execPath')"
+  FLEET_NODE_LICENSE="$(dirname "$(dirname "$FLEET_NODE")")/LICENSE"
+  if [[ ! -f "$FLEET_NODE_LICENSE" ]]; then
+    echo "Error: Node.js license missing at $FLEET_NODE_LICENSE" >&2
+    exit 1
+  fi
+  mkdir -p "$RUNTIME_DIR/bin" "$RUNTIME_DIR/scripts"
+  cp "$FLEET_NODE" "$RUNTIME_DIR/bin/node"
+  cp "$FLEET_NODE_LICENSE" "$RUNTIME_DIR/LICENSE-Node.js.txt"
+  cp "$SCRIPT_DIR/fleet-acceptance.ts" "$RUNTIME_DIR/scripts/"
+fi
 if [[ -d "$REPO_ROOT/design-system" ]]; then
   cp -R "$REPO_ROOT/design-system" "$RUNTIME_DIR/design-system"
 fi

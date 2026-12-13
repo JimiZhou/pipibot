@@ -4,7 +4,6 @@
 import SwiftUI
 import PipiBotKit
 
-/// Ultra-compact global title bar telemetry trigger button that opens a clean runtime popover.
 public struct PipiTelemetryToolbarButton: View {
     @Bindable public var store: PipiAppStore
     public var onOpenModelSettings: () -> Void
@@ -20,14 +19,17 @@ public struct PipiTelemetryToolbarButton: View {
 
     public var body: some View {
         let snap = store.telemetryMonitor.snapshot
+        let cpu = store.telemetryMonitor.cpuHistory.isEmpty ? "—" : String(format: "%.0f%%", snap.cpuUsagePercent)
+        let memory = store.telemetryMonitor.hasMemorySample ? String(format: "%.0f%%", snap.memoryUsagePercent) : "—"
         let isBusy = store.telemetryMonitor.isInferenceActive || store.isGeneratingReply
         let dotColor: Color = {
-            if snap.cpuUsagePercent >= 88 || snap.vramUsagePercent >= 90 {
+            if snap.cpuUsagePercent >= 88 {
                 return PipiTokens.stateError
             }
-            if isBusy || snap.cpuUsagePercent >= 65 || snap.vramUsagePercent >= 78 {
+            if isBusy || snap.cpuUsagePercent >= 65 {
                 return PipiTokens.stateWarning
             }
+            if cpu == "—" { return PipiTokens.textMuted }
             return PipiTokens.stateSuccess
         }()
 
@@ -38,10 +40,11 @@ public struct PipiTelemetryToolbarButton: View {
                 Circle()
                     .fill(dotColor)
                     .frame(width: 6, height: 6)
-                Text("\(Int(snap.cpuUsagePercent.rounded()))%")
+                Text(s.t("CPU \(cpu) · 内存 \(memory)", "CPU \(cpu) · RAM \(memory)"))
                     .font(PipiTokens.fontMonoSmall)
                     .monospacedDigit()
                     .foregroundStyle(PipiTokens.textPrimary)
+                    .fixedSize()
             }
             .padding(.horizontal, 8)
             .frame(height: 24)
@@ -53,8 +56,9 @@ public struct PipiTelemetryToolbarButton: View {
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(s.t("系统与推理延迟监控", "System & Inference Telemetry"))
+        .help(s.t("查看本机用量", "View this Mac’s usage"))
         .accessibilityLabel(s.t("运行监控", "Runtime Monitor"))
+        .accessibilityValue(s.t("CPU \(cpu)，内存 \(memory)", "CPU \(cpu), memory \(memory)"))
         .onAppear {
             store.telemetryMonitor.ensureBackgroundPolling()
         }
@@ -70,7 +74,6 @@ public struct PipiTelemetryToolbarButton: View {
     }
 }
 
-/// Floating popover displaying live CPU, Unified GPU/VRAM, RAM, and Input/Output inference latency.
 public struct PipiTelemetryPopoverView: View {
     @Bindable public var store: PipiAppStore
     public var onOpenModelSettings: () -> Void
@@ -114,11 +117,10 @@ public struct PipiTelemetryPopoverView: View {
 
             Divider()
 
-            // Hardware Gauges: CPU + GPU/VRAM + RAM
             VStack(alignment: .leading, spacing: 10) {
                 gaugeRow(
-                    title: s.t("CPU 占用", "CPU Load"),
-                    valueText: String(format: "%.0f%%", snap.cpuUsagePercent),
+                    title: "CPU",
+                    valueText: store.telemetryMonitor.cpuHistory.isEmpty ? "—" : String(format: "%.0f%%", snap.cpuUsagePercent),
                     fraction: snap.cpuUsagePercent / 100.0
                 )
 
@@ -137,18 +139,20 @@ public struct PipiTelemetryPopoverView: View {
                 }
 
                 gaugeRow(
-                    title: snap.isUnifiedMemory
-                        ? s.t("显存 / 统一内存", "VRAM / Unified")
-                        : s.t("显存占用 (VRAM)", "GPU VRAM"),
-                    valueText: String(format: "%.1f / %.1f GB", snap.vramUsedGB, max(0.1, snap.vramBudgetGB)),
-                    fraction: snap.vramUsagePercent / 100.0
+                    title: s.t("内存", "Memory"),
+                    valueText: store.telemetryMonitor.hasMemorySample
+                        ? String(format: "%.1f / %.0f GB", snap.memoryUsedGB, snap.memoryTotalGB)
+                        : "—",
+                    fraction: snap.memoryUsagePercent / 100.0
                 )
 
-                PipiKeyValueRow(
-                    key: s.t("系统物理内存", "System RAM"),
-                    value: String(format: "%.1f / %.0f GB (%.0f%%)", snap.memoryUsedGB, snap.memoryTotalGB, snap.memoryUsagePercent),
-                    monospaced: true
-                )
+                if !snap.isUnifiedMemory && snap.vramBudgetGB > 0 {
+                    PipiKeyValueRow(
+                        key: s.t("PiPiBot 显存", "PiPiBot VRAM"),
+                        value: String(format: "%.1f GB", snap.vramUsedGB),
+                        monospaced: true
+                    )
+                }
             }
 
             Divider()

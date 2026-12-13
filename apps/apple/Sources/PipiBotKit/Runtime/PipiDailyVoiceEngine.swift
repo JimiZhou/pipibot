@@ -304,6 +304,7 @@ public struct PipiVoiceTranscriptionResult: Sendable, Equatable {
 public enum PipiVoiceEngineError: LocalizedError, Sendable {
     case privacyPolicyBlockedCloud(PipiVoicePrivacyPolicy)
     case noEligibleProvider(String)
+    case microphoneAuthorizationDenied
     case speechAuthorizationDenied
     case audioEngineUnavailable(String)
     case httpError(Int, String)
@@ -314,6 +315,8 @@ public enum PipiVoiceEngineError: LocalizedError, Sendable {
             return "Cloud voice provider blocked by privacy policy '\(policy.rawValue)'."
         case .noEligibleProvider(let detail):
             return "No eligible voice provider available: \(detail)"
+        case .microphoneAuthorizationDenied:
+            return "Microphone permission was not granted."
         case .speechAuthorizationDenied:
             return "Speech recognition permission was not granted."
         case .audioEngineUnavailable(let detail):

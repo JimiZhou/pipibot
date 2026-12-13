@@ -15,7 +15,11 @@ import { createECDH, createHash, createCipheriv, createDecipheriv, hkdfSync, ran
 import { setDefaultResultOrder } from 'node:dns';
 import { chmodSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { arch, cpus, freemem, homedir, hostname, platform, tmpdir, totalmem, uptime } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve, delimiter, basename } from 'node:path';
+import { appendFileSync, createReadStream } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { networkInterfaces } from 'node:os';
+import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -70,7 +74,7 @@ async function resilientJsonFetch<T = Record<string, unknown>>(
 }
 
 export const DEFAULT_RELAY_ORIGIN = 'https://pipibot.jimizhou.com';
-export const PIPIBOT_CLI_VERSION = '0.14.0';
+export const PIPIBOT_CLI_VERSION = '0.15.1';
 
 /**
  * Resilient plain-text HTTP GET helper with curl proxy fallback (used by CLI auto-upgrade).
@@ -213,7 +217,7 @@ export async function checkAndUpgradeCli(options?: {
   }
 
   const actualSha = sha256Hex(dl.text);
-  if (remoteSha256 && actualSha !== remoteSha256) {
+  if (actualSha !== remoteSha256) {
     return {
       ok: false,
       updated: false,
@@ -332,13 +336,33 @@ export interface SavedCliAuth {
   updatedAt: string;
 }
 
+interface ManagedNodePolicy {
+  revision: number;
+  models: Record<string, string>;
+  autoUpgrade: boolean;
+}
+
+type AgentUsage = { input: number; output: number; cached?: number };
 export interface ManagedAgentSession {
+  usage?: AgentUsage;
+  agentError?: string;
+  answer?: string;
+  nativeSession?: string;
+  outputName?: string;
+  artifact?: Artifact;
   id: string;
   harnessId: string;
   agent: string;
   mode: 'acp' | 'tui' | 'cli';
   model: string;
   cwd: string;
+  prompt: string;
+  goal: string;
+  taskId: string;
+  receivedHandoffId?: string;
+  nextHandoff?: ManagedHandoffPlan;
+  interrupted?: boolean;
+  lastSavedAt?: number;
   status: 'running' | 'exited';
   ownerClientId: string | null;
   startedAt: string;
@@ -350,6 +374,73 @@ export interface ManagedAgentSession {
   pendingStreamChunk: string;
   flushTimer?: ReturnType<typeof setTimeout>;
   proc?: ChildProcess;
+}
+
+interface ManagedHandoffPlan {
+  id: string;
+  targetHostId: string;
+  targetPublicKey: string;
+  agent: string;
+  mode: 'cli' | 'acp';
+  cwd: string;
+  note: string;
+  syncGit: boolean;
+  submitted?: boolean;
+}
+
+interface ManagedHandoffInput {
+  taskId: string;
+  agent: string;
+  mode: 'cli' | 'acp';
+  cwd: string;
+  goal: string;
+  prompt: string;
+  token: string;
+  gitCheckpoint?: { base: string; patch: string } | { error: string };
+}
+
+type SavedAgentSession = Omit<ManagedAgentSession, 'proc' | 'subscribers' | 'pendingStreamChunk' | 'flushTimer' | 'lastSavedAt'>;
+
+function deriveRelaySessionKey(ecdh: ReturnType<typeof createECDH>, peerKey: string, hostId: string, sid: string): Buffer {
+  const shared = ecdh.computeSecret(Buffer.from(peerKey, 'base64url'));
+  return Buffer.from(hkdfSync(
+    'sha256', shared, Buffer.from('pipibot-e2ee-v1:' + hostId),
+    Buffer.from('pipibot-aes256gcm-session:' + sid), 32,
+  ));
+}
+
+function captureGitHandoff(cwd: string): NonNullable<ManagedHandoffInput['gitCheckpoint']> {
+  try {
+    const options = { cwd, timeout: 3000, maxBuffer: 24 * 1024, stdio: 'pipe' as const };
+    const base = execFileSync('git', ['rev-parse', 'HEAD'], options).toString().trim();
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], options).toString().trim();
+    const gitOptions = { ...options, cwd: root };
+    const untracked = execFileSync('git', ['ls-files', '--others', '--exclude-standard'], gitOptions);
+    if (untracked.length) return { error: 'source_has_untracked_files' };
+    const patch = execFileSync('git', ['diff', '--binary', '--no-ext-diff', '--no-textconv', 'HEAD', '--'], gitOptions);
+    return { base, patch: patch.toString('base64') };
+  } catch {
+    return { error: 'source_git_checkpoint_unavailable' };
+  }
+}
+
+function restoreGitHandoff(cwd: string, checkpoint: NonNullable<ManagedHandoffInput['gitCheckpoint']>): string | undefined {
+  if ('error' in checkpoint) return checkpoint.error;
+  if (typeof checkpoint.base !== 'string' || typeof checkpoint.patch !== 'string') return 'invalid_git_checkpoint';
+  try {
+    const options = { cwd, timeout: 3000, maxBuffer: 24 * 1024, stdio: 'pipe' as const };
+    const base = execFileSync('git', ['rev-parse', 'HEAD'], options).toString().trim();
+    if (base !== checkpoint.base) return 'target_git_head_mismatch';
+    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], options).toString().trim();
+    const gitOptions = { ...options, cwd: root };
+    if (execFileSync('git', ['status', '--porcelain'], gitOptions).length) return 'target_workspace_dirty';
+    if (checkpoint.patch) {
+      execFileSync('git', ['apply', '-'], { ...gitOptions, input: Buffer.from(checkpoint.patch, 'base64') });
+    }
+  } catch {
+    return 'target_git_checkpoint_failed';
+  }
+  return undefined;
 }
 
 export interface RemoteBrowserTabInfo {
@@ -602,9 +693,20 @@ function readHarnessModels(id: string): { defaultModel: string; models: string[]
   return { defaultModel: '', models: ['(默认配置)'] };
 }
 
+export function resolveWindowsAgent(dir: string, bin: string): string | undefined {
+  const executable = join(dir, bin + '.exe');
+  if (existsSync(executable)) return executable;
+  const shim = join(dir, bin + '.cmd');
+  if (!existsSync(shim)) return;
+  // Run npm's JS entry with Node so prompts never pass through cmd.exe.
+  const target = readFileSync(shim, 'utf8').match(/"%dp0%\\([^"\r\n]+\.[cm]?js)"\s+%\*/i)?.[1];
+  if (!target) return;
+  return join(dir, ...target.split('\\'));
+}
+
 export function detectLocalCliAgents(): DetectedCliHarness[] {
   const searchDirs = [
-    ...(process.env.PATH ?? '').split(':'),
+    ...(process.env.PATH ?? '').split(delimiter),
     '/opt/homebrew/bin',
     '/usr/local/bin',
     join(homedir(), '.local', 'bin'),
@@ -616,7 +718,7 @@ export function detectLocalCliAgents(): DetectedCliHarness[] {
     { id: 'codex', name: 'OpenAI Codex', bin: 'codex', modes: ['cli', 'tui', 'acp'] },
     { id: 'pi', name: 'Pi Agent', bin: 'pi', modes: ['cli', 'tui', 'acp'] },
     { id: 'agy', name: 'AGY (Antigravity)', bin: 'agy', modes: ['cli', 'tui', 'acp'] },
-    { id: 'omp', name: 'OMP (Oh-My-Pi)', bin: 'omp', modes: ['cli', 'tui'] },
+    { id: 'omp', name: 'OMP (Oh-My-Pi)', bin: 'omp', modes: ['cli', 'tui', 'acp'] },
     { id: 'opencode', name: 'OpenCode', bin: 'opencode', modes: ['cli', 'tui', 'acp'] },
     { id: 'ollama', name: 'Ollama', bin: 'ollama', modes: ['cli'] },
   ];
@@ -624,8 +726,8 @@ export function detectLocalCliAgents(): DetectedCliHarness[] {
   const found: DetectedCliHarness[] = [];
   for (const c of candidates) {
     for (const dir of searchDirs) {
-      const full = join(dir, c.bin);
-      if (existsSync(full)) {
+      const full = platform() === 'win32' ? resolveWindowsAgent(dir, c.bin) : join(dir, c.bin);
+      if (full && existsSync(full)) {
         const modelInfo = readHarnessModels(c.id);
         found.push({
           id: c.id,
@@ -634,7 +736,7 @@ export function detectLocalCliAgents(): DetectedCliHarness[] {
           defaultModel: modelInfo.defaultModel,
           models: modelInfo.models,
           configSource: modelInfo.configSource,
-          supportedModes: c.modes,
+          supportedModes: platform() === 'win32' ? c.modes.filter((mode) => mode !== 'tui') : c.modes,
         });
         break;
       }
@@ -768,10 +870,603 @@ export async function listAccountDevices(relayOrigin?: string): Promise<void> {
 
 // MARK: - Herdr-style Local Agent Supervisor + E2EE Relay Host
 
+
+type FleetTool = { label?: string; command: string; args?: string[]; cwd?: string; output?: string; confirm?: boolean };
+type FleetProject = { id: string; name: string; hostId: string; cwd: string; agent: string; instructions?: string };
+type StepPlan = {
+  label?: string;
+  tool?: string; agent?: string; hostId?: string; tag?: string; prompt?: string;
+  mode?: 'tui'; after?: number[]; input?: number; confirm?: boolean; projectId?: string;
+};
+type FleetConfig = {
+  agents?: Record<string, { name: string; command: string; args: string[]; interactiveArgs?: string[] }>;
+  fallbackModel?: string; home?: boolean; direct?: boolean; address?: string; tags?: string[];
+  tools?: Record<string, FleetTool>; instructions?: string;
+  projects?: FleetProject[];
+  workflows?: Record<string, { steps: StepPlan[]; keywords?: string[] }>;
+};
+type FleetNode = {
+  name: string; hostId: string; hostPubKey: string; isOnline: boolean; direct?: string[];
+  workspacePath?: string; handoffHarnesses?: { id: string; supportedModes: string[] }[];
+  runtime?: { tools: string[]; tags: string[]; role: string; cores: number; memoryMB: number };
+};
+type Artifact = { id: string; name: string; bytes: number; sha256: string };
+type FleetStep = StepPlan & {
+  id: string; status: string; node?: string; hostName?: string; sessionId?: string;
+  result?: string; artifact?: Artifact; transferred?: number; transport?: string;
+  usage?: AgentUsage; error?: string; approved?: boolean; nativeSession?: string; cwd?: string;
+};
+type FleetTask = {
+  id: string; goal: string; project?: FleetProject; workflow?: string; updatedAt: string;
+  steps: FleetStep[]; status: string;
+};
+const chunkBytes = 192 * 1024;
+const edgeActions = new Map([['system.info', 'uname -a'], ['disk.usage', 'df -k'], ['uptime', 'uptime']]);
+
+function saveRecord(file: string, value: unknown) {
+  mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+  writeFileSync(file + '.tmp', JSON.stringify(value), { mode: 0o600 });
+  renameSync(file + '.tmp', file);
+}
+
+async function digestFile(path: string) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+function parseFleetConfig(path: string): FleetConfig {
+  if (!existsSync(path)) return {};
+  const config: FleetConfig = JSON.parse(readFileSync(path, 'utf8'));
+  for (const [id, tool] of Object.entries(config.tools ?? {})) {
+    if (!/^[a-zA-Z0-9_.-]{1,64}$/.test(id) || !tool.command ||
+        (tool.args && (!Array.isArray(tool.args) || tool.args.some((arg) => typeof arg !== 'string')))) {
+      throw new Error('invalid_tool: ' + id);
+    }
+  }
+  for (const [name, flow] of Object.entries(config.workflows ?? {})) {
+    if (!Array.isArray(flow.steps) || !flow.steps.length || flow.steps.some((step, i) =>
+      (step.after ?? []).concat(step.input ?? []).some((dep) => !Number.isInteger(dep) || dep < 0 || dep >= i))) {
+      throw new Error('invalid_workflow: ' + name);
+    }
+  }
+  return config;
+}
+
+function sealPeer(key: Buffer, sid: string, dir: string, seq: number, payload: unknown) {
+  const nonce = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key, nonce);
+  cipher.setAAD(Buffer.from(['v1', sid, dir, seq].join('|')));
+  const ct = Buffer.concat([cipher.update(JSON.stringify(payload)), cipher.final(), cipher.getAuthTag()]);
+  return { sid, dir, seq, nonce: nonce.toString('base64url'), ct: ct.toString('base64url') };
+}
+
+function decryptPeer(key: Buffer, frame: { sid: string; dir: string; seq: number; ct: string; nonce: string }) {
+  const data = Buffer.from(frame.ct, 'base64url');
+  const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(frame.nonce, 'base64url'));
+  decipher.setAAD(Buffer.from(['v1', frame.sid, frame.dir, frame.seq].join('|')));
+  decipher.setAuthTag(data.subarray(-16));
+  return JSON.parse(Buffer.concat([decipher.update(data.subarray(0, -16)), decipher.final()]).toString());
+}
+
+// One outstanding request per peer. Keep the connection for the entire file transfer.
+export class FleetPeer {
+  private readonly auth: SavedCliAuth;
+  private readonly node: FleetNode;
+  private readonly identity = generateP256Identity();
+  private readonly sid = randomUUID();
+  private readonly key: Buffer;
+  private seq = 0;
+  private ws?: WebSocket;
+  private direct?: string;
+  private discovered = false;
+  transport = 'relay';
+
+  constructor(auth: SavedCliAuth, node: FleetNode) {
+    this.auth = auth;
+    this.node = node;
+    const ecdh = createECDH('prime256v1');
+    ecdh.setPrivateKey(Buffer.from(this.identity.privateKeyB64Url, 'base64url'));
+    this.key = deriveRelaySessionKey(ecdh, node.hostPubKey, node.hostId, this.sid);
+  }
+
+  close() { this.ws?.close(); }
+
+  private async relay(frame: object) {
+    const ws = this.ws ??= new WebSocket(this.auth.relayOrigin.replace(/^http/, 'ws') + '/ws');
+    return new Promise<any>((resolve, reject) => {
+      const fail = () => { clearTimeout(timer); reject(new Error('peer_unreachable')); };
+      const timer = setTimeout(fail, 20000);
+      ws.onclose = ws.onerror = fail;
+      ws.onmessage = (event) => {
+        const msg = JSON.parse(String(event.data));
+        if (msg.type === 'joined') {
+          if (!msg.hostOnline) return fail();
+          ws.send(JSON.stringify(frame));
+        } else if (msg.type === 'envelope') {
+          clearTimeout(timer);
+          resolve(msg);
+        } else if (msg.type === 'error') fail();
+      };
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(frame));
+      else ws.onopen = () => ws.send(JSON.stringify({
+        type: 'client_join', hostId: this.node.hostId, clientId: this.identity.hostId,
+      }));
+    });
+  }
+
+  async request(path: string, body: object) {
+    const reqId = String(++this.seq);
+    const frame = {
+      type: 'envelope', v: 1, hostId: this.node.hostId, clientId: this.identity.hostId,
+      clientPubKey: this.identity.publicKeyB64Url,
+      ...sealPeer(this.key, this.sid, 'c2h', this.seq, {
+        kind: 'http_req', reqId, method: 'POST', path, body, token: this.auth.accessToken,
+      }),
+    };
+    if (!this.discovered) {
+      this.discovered = true;
+      try {
+        this.direct = await Promise.any((this.node.direct ?? []).map(async (origin) => {
+          const response = await fetch(origin + '/identity', { redirect: 'error', signal: AbortSignal.timeout(800) });
+          if (await response.text() !== this.node.hostId) throw new Error('wrong_peer');
+          return origin;
+        }));
+      } catch { /* No reachable local address. */ }
+    }
+    let reply;
+    if (this.direct) {
+      try {
+        const response = await fetch(this.direct + '/work', {
+          method: 'POST', redirect: 'error', body: JSON.stringify(frame), signal: AbortSignal.timeout(12000),
+        });
+        reply = decryptPeer(this.key, await response.json());
+        this.transport = 'direct';
+      } catch {
+        this.direct = undefined;
+        if (!path.startsWith('/api/work/peer/') && !['/api/work/task', '/api/work/overview'].includes(path)) {
+          throw new Error('request_unconfirmed');
+        }
+      }
+    }
+    if (!reply) {
+      reply = decryptPeer(this.key, await this.relay(frame));
+      this.transport = 'relay';
+    }
+    if (reply.reqId !== reqId) throw new Error('unexpected_response');
+    if (reply.body.error) throw new Error(reply.body.error);
+    return reply.body;
+  }
+}
+
+
 export class PipiCliAgentRelayHost {
+
+  private readonly fleet: FleetConfig;
+  private readonly tasks = new Map<string, FleetTask>();
+  private projects: FleetProject[] = [];
+  private readonly executing = new Set<string>();
+  private workTimer?: ReturnType<typeof setInterval>;
+  private directServer?: ReturnType<typeof createServer>;
+  private directURLs: string[] = [];
+  private scheduling = false;
+
+  private async listenDirect() {
+    if (!this.sessionDir || this.fleet.direct === false) return;
+    const addresses = this.fleet.address ? [this.fleet.address] : Object.values(networkInterfaces()).flat()
+      .filter((nic) => nic?.family === 'IPv4' && !nic.internal &&
+        /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[789]\d|1[01]\d|12[0-7])\.)/.test(nic.address))
+      .map((nic) => nic!.address);
+    if (!addresses.length) return;
+    const server = this.directServer = createServer(async (req, res) => {
+      if (req.url === '/identity') return res.end(this.auth.hostId);
+      if (req.url !== '/work' || req.method !== 'POST' || Number(req.headers['content-length']) > 512 * 1024) {
+        res.writeHead(404).end(); return;
+      }
+      try {
+        const chunks: Buffer[] = [];
+        let length = 0;
+        for await (const chunk of req) {
+          if ((length += chunk.length) > 512 * 1024) throw new Error('frame_too_large');
+          chunks.push(chunk);
+        }
+        const frame = JSON.parse(Buffer.concat(chunks).toString());
+        const key = this.deriveSessionKey(frame.clientPubKey, frame.sid);
+        const msg = decryptPeer(key, frame);
+        if (frame.dir !== 'c2h' || !msg.path.startsWith('/api/work/')) throw new Error('invalid_work_request');
+        const response = await this.handleRpc(frame.clientId, frame.sid, msg);
+        res.end(JSON.stringify({ type: 'envelope', v: 1, hostId: this.auth.hostId, clientId: frame.clientId,
+          ...sealPeer(key, frame.sid, 'h2c', frame.seq, { kind: 'http_res', reqId: msg.reqId, ...response }) }));
+      } catch { res.writeHead(400).end(); }
+    });
+    await new Promise<void>((ready) => {
+      server.once('error', () => ready());
+      server.listen(0, this.fleet.address || '0.0.0.0', () => {
+        const address = server.address();
+        if (address && typeof address !== 'string') this.directURLs = addresses.map((ip) => 'http://' + ip + ':' + address.port);
+        ready();
+      });
+    });
+  }
+
+  private workFile(id: string, name: string) {
+    return join(this.sessionDir!, 'work', id, name);
+  }
+
+  private async workerRequest(action: string, body: Record<string, any>) {
+    const id = body.id;
+    if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error('invalid_step');
+    const input = this.workFile(id, 'input');
+    const output = this.workFile(id, 'output');
+    const session = this.sessions.get('agt_' + id);
+    switch (action) {
+      case 'read': {
+        const file = await open(output, 'r');
+        try {
+          const data = Buffer.alloc(chunkBytes);
+          const { bytesRead } = await file.read(data, 0, chunkBytes, body.offset);
+          return { data: data.subarray(0, bytesRead).toString('base64') };
+        } finally { await file.close(); }
+      }
+      case 'offset':
+        return { offset: statSync(input, { throwIfNoEntry: false })?.size ?? 0 };
+      case 'write': {
+        mkdirSync(dirname(input), { recursive: true, mode: 0o700 });
+        const offset = statSync(input, { throwIfNoEntry: false })?.size ?? 0;
+        if (offset === body.offset) appendFileSync(input, Buffer.from(body.data, 'base64'), { mode: 0o600 });
+        return { offset: statSync(input).size };
+      }
+      case 'cancel':
+        session?.proc?.kill('SIGTERM');
+        return { ok: true };
+      case 'result': {
+        if (!session) throw new Error('session_not_found');
+        if (session.mode === 'tui') {
+          return { status: session.status === 'running' ? 'interactive' : session.exitCode === 0 ? 'terminal_review' : 'failed' };
+        }
+        if (session.status === 'running') return { status: 'running', result: this.handoffOutput(session).slice(-800) };
+        let artifact = session.artifact;
+        if (!artifact && session.exitCode === 0 && session.outputName) {
+          if (!existsSync(output)) throw new Error('output_missing');
+          artifact = { id, name: session.outputName, bytes: statSync(output).size, sha256: await digestFile(output) };
+          session.artifact = artifact;
+          this.persistSession(session);
+        }
+        return {
+          status: session.interrupted ? 'interrupted' : session.exitCode === 0 ? 'done' : 'failed',
+          result: (session.agentError || session.answer || this.handoffOutput(session)).slice(-4000), artifact, nativeSession: session.nativeSession, usage: session.usage,
+        };
+      }
+      case 'start': {
+        if (session) return { sessionId: session.id };
+        if (body.sha256 && await digestFile(input) !== body.sha256) {
+          unlinkSync(input);
+          throw new Error('checksum_mismatch');
+        }
+        const tool: FleetTool | undefined = body.tool && Object.hasOwn(this.fleet.tools ?? {}, body.tool)
+          ? this.fleet.tools![body.tool] : undefined;
+        if (body.tool && !tool) throw new Error('tool_unavailable');
+        if (tool?.confirm && !body.approved) return { approval: true, label: tool.label };
+        if (tool?.args?.includes('{input}') && !body.sha256) throw new Error('input_required');
+        const cwd = this.resolveTargetPath(tool?.cwd || body.cwd);
+        if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('workspace_not_found');
+        const harness = !tool && this.detectedAgents.find((a) => a.id === body.agent);
+        if (!tool && !harness) throw new Error('harness_unavailable');
+        const interactive = body.mode === 'tui';
+        const adapter = harness && this.fleet.agents?.[harness.id];
+        if (body.nativeSession && (body.agent === 'pipibot-local' ||
+            (adapter && !(interactive ? adapter.interactiveArgs : adapter.args)?.includes('{session}')))) {
+          throw new Error('invalid_session');
+        }
+        if (interactive && (!harness || !harness.supportedModes.includes('tui') || platform() === 'win32')) {
+          throw new Error('interactive_unavailable');
+        }
+        if (harness && [...this.sessions.values()].some((s) => s.status === 'running' && s.cwd === cwd)) {
+          throw new Error('workspace_busy');
+        }
+        const prompt = body.sha256 && harness ? body.prompt + '\n\nInput file: ' + input : body.prompt;
+        mkdirSync(dirname(output), { recursive: true, mode: 0o700 });
+        const started = this.startAgentSession(body.agent || body.tool, prompt, null, cwd, undefined,
+          interactive ? 'tui' : harness && harness.supportedModes.includes('acp') ? 'acp' : 'cli',
+          undefined, { id, taskId: body.taskId, goal: body.goal, work: true, tool, nativeSession: body.nativeSession,
+            input: body.sha256 ? input : undefined, output });
+        return { sessionId: started.id, label: tool?.label };
+      }
+      default: throw new Error('unknown_worker_action');
+    }
+  }
+
+  private restoreWork() {
+    if (!this.sessionDir || !this.fleet.home) return;
+    const dir = join(this.sessionDir, 'tasks');
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const projectsFile = join(this.sessionDir, 'projects.json');
+    const added: FleetProject[] = existsSync(projectsFile) ? JSON.parse(readFileSync(projectsFile, 'utf8')) : [];
+    this.projects = [...(this.fleet.projects ?? []), ...added];
+    for (const file of readdirSync(dir).filter((name) => name.endsWith('.json'))) {
+      const task: FleetTask = JSON.parse(readFileSync(join(dir, file), 'utf8'));
+      for (const step of task.steps) {
+        if (step.status === 'edge_running') {
+          step.status = 'interrupted';
+          step.error = 'check_device_before_retry';
+        }
+      }
+      this.tasks.set(task.id, task);
+      this.saveTask(task);
+    }
+  }
+
+  private saveTask(task: FleetTask) {
+    const steps = task.steps;
+    if (task.status !== 'cancelled' && task.status !== 'accepted') {
+      task.status = steps.every((s) => s.status === 'done') ? 'review'
+        : steps.some((s) => s.status === 'approval') ? 'approval'
+        : steps.some((s) => s.status === 'interactive') ? 'interactive'
+        : steps.some((s) => s.status === 'terminal_review') ? 'terminal_review'
+        : steps.some((s) => ['failed', 'interrupted'].includes(s.status)) ? 'failed'
+        : steps.some((s) => ['running','transferring','edge_running'].includes(s.status)) ? 'running'
+        : steps.some((s) => s.status === 'waiting') ? 'waiting' : 'queued';
+    }
+    saveRecord(join(this.sessionDir!, 'tasks', task.id + '.json'), task);
+  }
+
+  private async directory() {
+    const result = await resilientJsonFetch<{devices: FleetNode[]}>(this.auth.relayOrigin + '/api/devices', {
+      headers: { Authorization: 'Bearer ' + this.auth.accessToken },
+    });
+    if (!result.ok) throw new Error('directory_unavailable');
+    return result.data.devices;
+  }
+
+  private async workRequest(path: string, body: Record<string, any>) {
+    if (!this.sessionDir) throw new Error('storage_required');
+    if (path.startsWith('peer/')) return this.workerRequest(path.slice(5), body);
+    if (!this.fleet.home) throw new Error('not_home');
+    if (path === 'overview') {
+      const tasks = [...this.tasks.values()].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+      return {
+        projects: this.projects, workflows: Object.keys(this.fleet.workflows ?? {}),
+        tasks: tasks.slice(0, 100).map(({ id, goal, updatedAt, status, project }) =>
+          ({ id, goal: goal.slice(0, 160), updatedAt, status, project: project?.name })),
+      };
+    }
+    if (path === 'project') {
+      const { name, cwd, hostId, agent, instructions } = body;
+      if (![name, cwd, hostId, agent].every((v) => typeof v === 'string' && v.trim()) ||
+          !(await this.directory()).some((n) => n.hostId === hostId && n.handoffHarnesses?.some((h) => h.id === agent))) {
+        throw new Error('invalid_project');
+      }
+      const project = { id: randomUUID(), name: name.trim(), cwd, hostId, agent, instructions };
+      this.projects.push(project);
+      saveRecord(join(this.sessionDir, 'projects.json'), this.projects.slice(this.fleet.projects?.length ?? 0));
+      return project;
+    }
+    if (path === 'create') {
+      const goal = String(body.goal ?? '').trim();
+      const project = this.projects.find((p) => p.id === body.projectId);
+      if (!goal || goal.length > 6000 || (body.projectId && !project)) throw new Error('invalid_goal_or_project');
+      const flows = this.fleet.workflows ?? {};
+      const automatic = !body.tool && !body.agent && !body.hostId && !body.mode && !body.session;
+      const workflow = body.workflow || (automatic ? Object.keys(flows).find((name) =>
+        flows[name].keywords?.some((keyword) => goal.includes(keyword))) : undefined);
+      if (body.session && (!project || body.workflow || body.tool || (body.agent && body.agent !== project.agent) ||
+          (body.hostId && body.hostId !== project.hostId) || typeof body.session !== 'string' ||
+          !/^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,159}$/.test(body.session))) throw new Error('invalid_session');
+      if (workflow && !Object.hasOwn(flows, workflow)) throw new Error('unknown_workflow');
+      const plan: StepPlan[] = workflow ? flows[workflow].steps : [
+        { tool: body.tool || undefined, agent: body.agent || undefined, hostId: body.hostId || undefined,
+          mode: body.mode === 'tui' ? 'tui' : undefined, tag: body.tag || undefined },
+      ];
+      const task: FleetTask = {
+        id: randomUUID(), goal, status: 'queued', updatedAt: new Date().toISOString(), project, workflow,
+        steps: plan.map((p, i) => ({ ...p, id: randomUUID(), status: 'queued', after: p.after ?? (i ? [i - 1] : []) })),
+      };
+      if (body.session) task.steps[0].nativeSession = body.session;
+      this.tasks.set(task.id, task);
+      this.saveTask(task);
+      void this.scheduleWork();
+      return task;
+    }
+    const task = this.tasks.get(body.id);
+    if (!task) throw new Error('task_not_found');
+    if (path === 'task') return task;
+    if (task.status === 'cancelled') throw new Error('task_cancelled');
+    const step = task.steps.find((s) => s.id === body.stepId);
+    switch (path) {
+      case 'finish':
+        if (step?.status !== 'terminal_review') throw new Error('not_ready');
+        step.status = 'done';
+        step.result = String(body.prompt || '').trim().slice(0, 4000);
+        break;
+      case 'approve':
+        if (step?.status !== 'approval') throw new Error('not_awaiting_approval');
+        step.approved = true;
+        step.status = 'queued';
+        break;
+      case 'retry':
+        if (!step || !['failed','interrupted'].includes(step.status)) throw new Error('not_failed');
+        task.steps[task.steps.indexOf(step)] = {
+          ...step, id: randomUUID(), status: 'queued', sessionId: undefined, error: undefined, approved: false,
+          node: undefined, hostName: undefined, result: undefined, usage: undefined, transport: undefined, transferred: undefined,
+        };
+        break;
+      case 'continue': {
+        if (typeof body.prompt !== 'string' || !body.prompt.trim() || !['review', 'accepted'].includes(task.status)) throw new Error('invalid_followup');
+        const last = task.steps.findLast((s) => !s.tool);
+        const input = body.inputId ? task.steps.findIndex((s) => s.id === body.inputId && s.artifact) : undefined;
+        if (input === -1) throw new Error('artifact_missing');
+        task.steps.push({ id: randomUUID(), status: 'queued', prompt: body.prompt.trim().slice(0, 4000),
+          tool: body.tool || undefined, input, agent: body.tool ? undefined : body.agent || last?.agent,
+          hostId: body.hostId || (body.tool ? undefined : last?.node), projectId: last?.projectId, after: task.steps.map((_, i) => i) });
+        task.status = 'queued';
+        break;
+      }
+      case 'accept':
+        if (task.status !== 'review') throw new Error('not_ready');
+        task.status = 'accepted';
+        break;
+      case 'cancel': {
+        if (task.status === 'accepted') throw new Error('task_accepted');
+        task.status = 'cancelled';
+        this.saveTask(task);
+        const nodes = await this.directory();
+        for (const item of task.steps) {
+          if (['done','failed'].includes(item.status)) continue;
+          const node = nodes.find((n) => n.hostId === item.node);
+          if (item.sessionId && node?.isOnline) {
+            const peer = this.peer(node);
+            try { await peer.request('cancel', { id: item.id }); }
+            finally { peer.close(); }
+          }
+          item.status = item.status === 'edge_running' || (item.sessionId && !node?.isOnline) ? 'stop_unconfirmed' : 'cancelled';
+        }
+        break;
+      }
+      default: throw new Error('unknown_task_action');
+    }
+    task.updatedAt = new Date().toISOString();
+    this.saveTask(task);
+    void this.scheduleWork();
+    return task;
+  }
+
+  private peer(node: FleetNode) {
+    if (node.hostId === this.auth.hostId) return {
+      transport: 'local', close() {}, request: (action: string, body: object) => this.workerRequest(action, body),
+    };
+    const link = new FleetPeer(this.auth, node);
+    return {
+      get transport() { return link.transport; }, close: () => link.close(),
+      request: (action: string, body: object) => link.request('/api/work/peer/' + action, body),
+    };
+  }
+
+  private async scheduleWork() {
+    if (this.stopped || this.scheduling || !this.fleet.home) return;
+    const tasks = [...this.tasks.values()].filter((task) => !['cancelled','accepted','review'].includes(task.status));
+    const ready = tasks.flatMap((task) => task.steps.filter((step) =>
+      !this.executing.has(step.id) && ['queued','waiting','running','interactive','transferring'].includes(step.status)
+      && [...(step.after ?? []), ...(step.input === undefined ? [] : [step.input])].every((i) => task.steps[i].status === 'done')
+    ).map((step) => ({ task, step })));
+    if (!ready.length) return;
+    this.scheduling = true;
+    try {
+      const nodes = await this.directory();
+      for (const { task, step } of ready) {
+        this.executing.add(step.id);
+        void this.advance(task, step, nodes).catch((error) => {
+          if (task.status === 'cancelled' || this.stopped) return;
+          step.error = error.message;
+          step.status = ['peer_unreachable', 'workspace_busy'].includes(error.message) ? 'waiting'
+            : error.message === 'session_not_found' ? 'interrupted'
+            : error.message === 'approval_required' ? 'approval' : 'failed';
+        }).finally(() => {
+          this.executing.delete(step.id);
+          if (this.stopped) return;
+          task.updatedAt = new Date().toISOString();
+          this.saveTask(task);
+        });
+      }
+    } catch (err) { console.warn('[fleet] directory', String(err)); }
+    finally { this.scheduling = false; }
+  }
+
+  private async advance(task: FleetTask, step: FleetStep, nodes: FleetNode[]) {
+    const project = step.projectId ? this.projects.find((p) => p.id === step.projectId) : task.project;
+    if (step.projectId && !project) throw new Error('project_not_found');
+    const agent = step.tool ? undefined : step.agent || project?.agent;
+    const pinned = step.node || step.hostId || (!step.tool && project?.hostId);
+    const eligible = nodes.filter((node) => node.runtime && (!pinned || pinned === node.hostId)
+      && (!step.tag || node.runtime.tags.includes(step.tag))
+      && (step.tool ? node.runtime.tools.includes(step.tool) : node.handoffHarnesses?.some((h) => (!agent || h.id === agent) && h.supportedModes.includes(step.mode ?? 'cli'))));
+    const score = (n: FleetNode) => (!step.tool && !agent && n.handoffHarnesses?.every((h) => h.id === 'pipibot-local') ? -100000 : 0)
+      + (n.hostId === project?.hostId ? 10000 : 0) + (n.runtime?.cores ?? 0);
+    const node = eligible.filter((n) => n.isOnline).sort((a,b) => score(b) - score(a))[0];
+    if (!node) {
+      step.status = 'waiting';
+      step.error = eligible.length ? 'device_offline' : 'no_matching_device';
+      return;
+    }
+    step.error = undefined;
+    step.node = node.hostId;
+    step.hostName = node.name;
+    const edge = node.hostPubKey === 'edge-https';
+    if (edge) step.label = ({ 'system.info': '查看系统信息', 'disk.usage': '查看磁盘用量', uptime: '查看运行时间' } as Record<string,string>)[step.tool!];
+    if ((edge || step.confirm) && !step.approved) { step.status = 'approval'; return; }
+    if (task.status === 'cancelled' || this.stopped) return;
+    if (edge) {
+      const command = edgeActions.get(step.tool!);
+      if (!command || step.input !== undefined) throw new Error('edge_action_unsupported');
+      step.status = 'edge_running';
+      step.transport = 'https';
+      this.saveTask(task);
+      const response = await fetch(this.auth.relayOrigin + '/api/edge/exec', {
+        method: 'POST', headers: { Authorization: 'Bearer ' + this.auth.accessToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ hostId: node.hostId, command }),
+      });
+      const result = await response.json();
+      step.status = result.ok ? 'done' : 'failed';
+      step.result = [result.stdout, result.stderr, result.error].filter(Boolean).join('\n').slice(-4000);
+      return;
+    }
+
+    const target = this.peer(node);
+    try {
+      if (!step.sessionId) {
+        const source = step.input === undefined ? undefined : task.steps[step.input];
+        if (source) {
+          const artifact = source.artifact;
+          if (!artifact) throw new Error('artifact_missing');
+          const origin = nodes.find((n) => n.hostId === source.node && n.isOnline);
+          if (!origin) { step.status = 'waiting'; step.error = 'source_offline'; return; }
+          const reader = this.peer(origin);
+          try {
+            step.status = 'transferring';
+            let { offset } = await target.request('offset', { id: step.id });
+            while (offset < artifact.bytes || (!artifact.bytes && !offset)) {
+              if (this.stopped || task.status === 'cancelled') return;
+              const { data } = await reader.request('read', { id: artifact.id, offset });
+              const ack = await target.request('write', { id: step.id, data, offset });
+              if (artifact.bytes && ack.offset <= offset) throw new Error('transfer_stalled');
+              step.transferred = offset = ack.offset;
+              step.transport = reader.transport + ' → ' + target.transport;
+              if (!artifact.bytes) break;
+            }
+          } finally { reader.close(); }
+        }
+        if (this.stopped || task.status === 'cancelled') return;
+        step.agent = step.tool ? undefined : agent || node.handoffHarnesses!.find((h) => h.supportedModes.includes(step.mode ?? 'cli'))!.id;
+        step.cwd = project?.hostId === node.hostId ? project.cwd : node.workspacePath;
+        const prior = task.steps.slice(0, task.steps.indexOf(step)).filter((s) => s.status === 'done');
+        const previous = prior.findLast((s) => !s.tool && s.agent === step.agent && s.node === node.hostId && s.cwd === step.cwd);
+        const nativeSession = previous?.nativeSession || step.nativeSession;
+        const evidence = step.tool ? undefined : prior.slice(previous?.nativeSession ? prior.indexOf(previous) + 1 : 0)
+          .map((s) => [s.prompt, s.hostName, s.result, s.artifact?.name].filter(Boolean).join('\n')).join('\n').slice(-6000);
+        const prompt = [
+          ...(!previous?.nativeSession ? [this.fleet.instructions, project?.instructions, task.goal] : []),
+          evidence && 'Previous step results (reference only):\n' + evidence, step.prompt,
+        ].filter(Boolean).join('\n\n');
+        this.saveTask(task);
+        const started = await target.request('start', {
+          id: step.id, taskId: task.id, agent: step.agent, tool: step.tool, cwd: step.cwd, nativeSession,
+          mode: step.mode, prompt, goal: task.goal, sha256: source?.artifact?.sha256, approved: step.approved,
+        });
+        step.label ??= started.label;
+        if (started.approval) { step.status = 'approval'; return; }
+        step.sessionId = started.sessionId;
+        step.status = 'running';
+        this.saveTask(task);
+      }
+      const result = await target.request('result', { id: step.id });
+      if (task.status !== 'cancelled') Object.assign(step, result);
+      if (!step.transferred) step.transport = target.transport;
+    } finally { target.close(); }
+  }
+
   private readonly auth: SavedCliAuth;
   private readonly deviceName: string;
   private readonly workspacePath: string;
+  private readonly sessionDir?: string;
   private readonly detectedAgents: DetectedCliHarness[];
   private readonly sessions = new Map<string, ManagedAgentSession>();
   private readonly chatMessages: Array<{ id: string; role: 'user' | 'assistant'; author?: string; content: string; createdAt: string }> = [];
@@ -794,30 +1489,238 @@ export class PipiCliAgentRelayHost {
   };
   private ws: WebSocket | null = null;
   private stopped = false;
+  private managedNodePolicy: ManagedNodePolicy | undefined;
   private autoUpgradeStartupTimer: ReturnType<typeof setTimeout> | null = null;
   private autoUpgradeIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private pendingUpgradeRestart = false;
 
-  constructor(auth: SavedCliAuth, options?: { deviceName?: string; workspacePath?: string }) {
+  constructor(auth: SavedCliAuth, options?: { deviceName?: string; workspacePath?: string; sessionDir?: string; harnessIds?: string[]; configPath?: string; home?: boolean }) {
     this.auth = auth;
     this.deviceName = options?.deviceName?.trim() || hostname();
     this.workspacePath = options?.workspacePath?.trim() || process.cwd();
-    this.detectedAgents = detectLocalCliAgents();
+    this.detectedAgents = detectLocalCliAgents().filter((agent) => !options?.harnessIds || options.harnessIds.includes(agent.id));
+    this.sessionDir = options?.sessionDir;
+    this.fleet = options?.configPath ? parseFleetConfig(options.configPath) : { direct: false };
+    if (options?.home) this.fleet.home = true;
+    for (const [id, adapter] of Object.entries(this.fleet.agents ?? {})) {
+      if (!/^[a-z0-9_-]{1,48}$/.test(id) || this.detectedAgents.some((a) => a.id === id) ||
+          ['shell', 'sh', 'bash', 'zsh', 'ollama', 'pipibot-local'].includes(id) || typeof adapter.command !== 'string' || !adapter.command ||
+          [adapter.args, adapter.interactiveArgs ?? []].some((args) => !Array.isArray(args) || args.some((arg) => typeof arg !== 'string'))) throw new Error('invalid_agent: ' + id);
+      this.detectedAgents.push({ id, name: adapter.name || id, binary: adapter.command, defaultModel: '', models: [],
+        supportedModes: adapter.interactiveArgs ? ['cli', 'tui'] : ['cli'] });
+    }
+    const local = this.detectedAgents.find((a) => a.id === 'ollama');
+    this.detectedAgents = this.detectedAgents.filter((a) => a.id !== 'ollama');
+    if (local && this.fleet.fallbackModel) {
+      this.detectedAgents.push({ ...local, id: 'pipibot-local', name: 'PiPiBot', defaultModel: this.fleet.fallbackModel });
+    }
+    this.restoreSessions();
+    this.restoreWork();
+  }
+
+  private restoreSessions(): void {
+    if (!this.sessionDir || !existsSync(this.sessionDir)) return;
+    for (const file of readdirSync(this.sessionDir)) {
+      if (!/^agt_[a-f0-9-]{8,36}\.json$/.test(file)) continue;
+      try {
+        const saved = JSON.parse(readFileSync(join(this.sessionDir, file), 'utf8')) as SavedAgentSession;
+        const session: ManagedAgentSession = { ...saved, subscribers: new Set(), pendingStreamChunk: '', ownerClientId: null, lastSavedAt: Date.now() };
+        if (session.status === 'running') {
+          session.status = 'exited';
+          session.exitCode = 128;
+          session.interrupted = true;
+        }
+        this.sessions.set(session.id, session);
+      } catch (error) {
+        console.error('[pipibot-session] Failed to restore', file, error);
+      }
+    }
+  }
+
+  private persistSession(session: ManagedAgentSession): boolean {
+    if (!this.sessionDir || session.mode === 'tui') return true;
+    try {
+      const { proc, subscribers, pendingStreamChunk, flushTimer, lastSavedAt, ...saved } = session;
+      const path = join(this.sessionDir, session.id + '.json');
+      mkdirSync(this.sessionDir, { recursive: true, mode: 0o700 });
+      writeFileSync(path + '.tmp', JSON.stringify(saved), { mode: 0o600 });
+      renameSync(path + '.tmp', path);
+      session.lastSavedAt = Date.now();
+      return true;
+    } catch (error) {
+      console.error('[pipibot-session] Failed to save', session.id, error);
+      return false;
+    }
+  }
+
+  private installedAgents(): DetectedCliHarness[] {
+    return this.detectedAgents.map((agent) => {
+      const model = this.managedNodePolicy?.models[agent.id];
+      if (!model) return agent;
+      return { ...agent, defaultModel: model, models: [...new Set([model, ...agent.models])], configSource: 'managed-node-policy' };
+    });
+  }
+
+  private autoUpgradeEnabled(): boolean {
+    return this.managedNodePolicy?.autoUpgrade !== false &&
+      isAutoUpgradeEnabled() && !isInsideGitSourceCheckout(fileURLToPath(import.meta.url));
+  }
+
+  private handoffOutput(session: ManagedAgentSession): string {
+    return PipiCliAgentRelayHost.stripAnsi(session.outputLines.slice(session.outputLines[0]?.includes('] 启动 ') ? 1 : 0).join('\n')).slice(-8000).trim();
+  }
+
+  private async planHandoff(session: ManagedAgentSession, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const { targetHostId, agent, mode, cwd, note, syncGit = false } = body;
+    if (!this.sessionDir || session.mode === 'tui' || !session.goal) {
+      return { status: 400, body: { error: 'handoff_requires_managed_headless_session' } };
+    }
+    if (typeof targetHostId !== 'string' || targetHostId === this.auth.hostId || typeof agent !== 'string' ||
+        (mode !== 'cli' && mode !== 'acp') || typeof cwd !== 'string' || !cwd.trim() || cwd.length > 1024 ||
+        typeof note !== 'string' || note.length > 4000 || typeof syncGit !== 'boolean') {
+      return { status: 400, body: { error: 'invalid_handoff' } };
+    }
+    const headers = { Authorization: 'Bearer ' + this.auth.accessToken };
+    try {
+      const profile = await resilientJsonFetch<{ devices?: Array<{
+        hostId: string;
+        hostPubKey: string;
+        handoffHarnesses?: Array<{ id: string; supportedModes: string[] }>;
+      }> }>(this.auth.relayOrigin + '/api/auth/me', { headers });
+      const target = profile.data.devices?.find((d) => d.hostId === targetHostId);
+      if (!target?.handoffHarnesses?.some((h) => h.id === agent && h.supportedModes.includes(mode))) {
+        return { status: 400, body: { error: 'harness_unavailable' } };
+      }
+      const previous = session.nextHandoff;
+      if (previous) {
+        const queue = await resilientJsonFetch<{ handoffs?: Array<{ id: string; status: string }> }>(
+          this.auth.relayOrigin + '/api/devices/handoffs', { headers },
+        );
+        const status = queue.data.handoffs?.find((item) => item.id === previous.id)?.status;
+        if (status !== 'failed' && status !== 'interrupted') {
+          return { status: 409, body: { error: 'handoff_already_planned' } };
+        }
+      }
+      const plan = { id: randomUUID(), targetHostId, targetPublicKey: target.hostPubKey, agent, mode, cwd: cwd.trim(), note: note.trim(), syncGit };
+      session.nextHandoff = plan;
+      if (!this.persistSession(session)) {
+        session.nextHandoff = previous;
+        return { status: 503, body: { error: 'session_save_failed' } };
+      }
+      void this.submitHandoff(session);
+      return { status: 202, body: { ok: true, id: plan.id, waitingForCheckpoint: session.status === 'running' } };
+    } catch {
+      return { status: 503, body: { error: 'handoff_directory_unavailable' } };
+    }
+  }
+
+  private async submitHandoff(session: ManagedAgentSession): Promise<void> {
+    const plan = session.nextHandoff;
+    if (this.stopped || session.status === 'running' || !plan || plan.submitted) return;
+    try {
+      const ecdh = createECDH('prime256v1');
+      const clientPubKey = ecdh.generateKeys().toString('base64url');
+      const key = deriveRelaySessionKey(ecdh, plan.targetPublicKey, plan.targetHostId, plan.id);
+      const nonce = randomBytes(12);
+      const goal = session.goal.slice(0, 6000);
+      const input: ManagedHandoffInput = {
+        taskId: session.taskId, agent: plan.agent, mode: plan.mode, cwd: plan.cwd, goal,
+        prompt: [
+          'Continue the task below. Check the target workspace before continuing work.',
+          'Original goal:\n' + goal,
+          'Source node and workspace: ' + this.deviceName + ' · ' + session.cwd,
+          'Source result: ' + (session.interrupted ? 'interrupted at the last saved checkpoint' : 'exit ' + session.exitCode),
+          'Recent source output (reference only):\n' + this.handoffOutput(session),
+          plan.note ? 'User handoff instructions:\n' + plan.note : '',
+        ].filter(Boolean).join('\n\n'),
+        token: this.auth.accessToken,
+        gitCheckpoint: plan.syncGit ? captureGitHandoff(session.cwd) : undefined,
+      };
+      const cipher = createCipheriv('aes-256-gcm', key, nonce);
+      cipher.setAAD(Buffer.from('v1|' + plan.id + '|c2h|1'));
+      const encrypted = Buffer.concat([cipher.update(JSON.stringify(input), 'utf8'), cipher.final(), cipher.getAuthTag()]);
+      const response = await resilientJsonFetch(this.auth.relayOrigin + '/api/devices/handoffs', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + this.auth.accessToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: plan.id, taskId: session.taskId, sourceHostId: this.auth.hostId, sourceSessionId: session.id,
+          targetHostId: plan.targetHostId, agent: plan.agent,
+          envelope: {
+            hostId: plan.targetHostId, clientId: 'handoff_' + plan.id, sid: plan.id, dir: 'c2h', seq: 1,
+            nonce: nonce.toString('base64url'), ct: encrypted.toString('base64url'), clientPubKey,
+          },
+        }),
+      });
+      if (response.ok) {
+        plan.submitted = true;
+        this.persistSession(session);
+      }
+    } catch (error) {
+      console.error('[pipibot-handoff] Will retry', plan.id, error instanceof Error ? error.message : error);
+    }
+  }
+
+  private reportHandoff(session: ManagedAgentSession): void {
+    if (!session.receivedHandoffId) return;
+    const status = session.status === 'running' ? 'running'
+      : session.interrupted ? 'interrupted'
+      : session.exitCode === 0 ? 'completed' : 'failed';
+    this.sendHandoffStatus(session.receivedHandoffId, status, session.id, status === 'failed' ? 'agent_exit' : undefined);
+  }
+
+  private sendHandoffStatus(id: string, status: string, sessionId?: string, error?: string): void {
+    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    this.ws.send(JSON.stringify({ type: 'managed_handoff_status', id, status, sessionId, error }));
+  }
+
+  private async receiveHandoff(id: string, taskId: string, envelope: Parameters<PipiCliAgentRelayHost['openEnvelope']>[0]): Promise<void> {
+    if (envelope.sid !== id || envelope.clientId !== 'handoff_' + id || envelope.seq !== 1 || envelope.dir !== 'c2h') return;
+    const opened = this.openEnvelope(envelope);
+    this.clientKeys.delete(envelope.clientId + ':' + envelope.sid);
+    const input = opened?.plaintext as Partial<ManagedHandoffInput> | undefined;
+    if (!input || input.taskId !== taskId || typeof input.token !== 'string' || !await this.verifyPeerToken(input.token)) {
+      this.sendHandoffStatus(id, 'failed', undefined, 'handoff_authentication_failed');
+      return;
+    }
+    const existing = this.sessions.get('agt_' + id);
+    if (existing) {
+      this.reportHandoff(existing);
+      return;
+    }
+    if (typeof input.agent !== 'string' || typeof input.cwd !== 'string' || !input.cwd.trim() ||
+        typeof input.goal !== 'string' || typeof input.prompt !== 'string' || !input.prompt.trim() ||
+        (input.mode !== 'cli' && input.mode !== 'acp')) {
+      this.sendHandoffStatus(id, 'failed', undefined, 'invalid_handoff');
+      return;
+    }
+    if (!this.detectedAgents.some((agent) => agent.id === input.agent && agent.supportedModes.includes(input.mode!))) {
+      this.sendHandoffStatus(id, 'failed', undefined, 'harness_unavailable');
+      return;
+    }
+    try {
+      const cwd = this.resolveTargetPath(input.cwd);
+      if (!statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+        this.sendHandoffStatus(id, 'failed', undefined, 'workspace_not_found');
+        return;
+      }
+      if (input.gitCheckpoint) {
+        const error = restoreGitHandoff(cwd, input.gitCheckpoint);
+        if (error) {
+          this.sendHandoffStatus(id, 'failed', undefined, error);
+          return;
+        }
+      }
+      const session = this.startAgentSession(input.agent, input.prompt, null, cwd, undefined, input.mode, undefined, { id, taskId, goal: input.goal });
+      this.reportHandoff(session);
+    } catch {
+      this.sendHandoffStatus(id, 'failed', undefined, 'session_start_failed');
+    }
   }
 
   private deriveSessionKey(clientPubKeyB64Url: string, sid: string): Buffer {
     const ecdh = createECDH('prime256v1');
     ecdh.setPrivateKey(Buffer.from(this.auth.hostPrivateKeyB64Url, 'base64url'));
-    const shared = ecdh.computeSecret(Buffer.from(clientPubKeyB64Url, 'base64url'));
-    return Buffer.from(
-      hkdfSync(
-        'sha256',
-        shared,
-        Buffer.from(`pipibot-e2ee-v1:${this.auth.hostId}`, 'utf8'),
-        Buffer.from(`pipibot-aes256gcm-session:${sid}`, 'utf8'),
-        32,
-      ),
-    );
+    return deriveRelaySessionKey(ecdh, clientPubKeyB64Url, this.auth.hostId, sid);
   }
 
   private openEnvelope(env: {
@@ -837,16 +1740,7 @@ export class PipiCliAgentRelayHost {
         this.clientKeys.set(sessKey, entry);
       }
       if (!entry) return null;
-      const nonce = Buffer.from(env.nonce, 'base64url');
-      const combined = Buffer.from(env.ct, 'base64url');
-      const ct = combined.subarray(0, combined.length - 16);
-      const tag = combined.subarray(combined.length - 16);
-      const aad = Buffer.from(`v1|${env.sid}|${env.dir}|${env.seq}`, 'utf8');
-      const decipher = createDecipheriv('aes-256-gcm', entry.key, nonce);
-      decipher.setAAD(aad);
-      decipher.setAuthTag(tag);
-      const plainBuf = Buffer.concat([decipher.update(ct), decipher.final()]);
-      return { key: entry.key, plaintext: JSON.parse(plainBuf.toString('utf8')) as Record<string, unknown> };
+      return { key: entry.key, plaintext: decryptPeer(entry.key, env) };
     } catch {
       return null;
     }
@@ -855,28 +1749,10 @@ export class PipiCliAgentRelayHost {
   private sendEncryptedResponse(clientId: string, sid: string, payload: unknown): void {
     const entry = this.clientKeys.get(`${clientId}:${sid}`);
     if (!entry || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
-    entry.txSeq += 1;
-    const seq = entry.txSeq;
-    const nonce = randomBytes(12);
-    const aad = Buffer.from(`v1|${sid}|h2c|${seq}`, 'utf8');
-    const cipher = createCipheriv('aes-256-gcm', entry.key, nonce);
-    cipher.setAAD(aad);
-    const plain = Buffer.from(JSON.stringify(payload), 'utf8');
-    const enc = Buffer.concat([cipher.update(plain), cipher.final()]);
-    const tag = cipher.getAuthTag();
-    this.ws.send(
-      JSON.stringify({
-        type: 'envelope',
-        v: 1,
-        hostId: this.auth.hostId,
-        clientId,
-        sid,
-        dir: 'h2c',
-        seq,
-        nonce: nonce.toString('base64url'),
-        ct: Buffer.concat([enc, tag]).toString('base64url'),
-      }),
-    );
+    this.ws.send(JSON.stringify({
+      type: 'envelope', v: 1, hostId: this.auth.hostId, clientId,
+      ...sealPeer(entry.key, sid, 'h2c', ++entry.txSeq, payload),
+    }));
   }
 
   private async verifyPeerToken(token: string | undefined): Promise<boolean> {
@@ -922,19 +1798,41 @@ export class PipiCliAgentRelayHost {
     return `'${arg.replace(/'/g, `'\\''`)}'`;
   }
 
-  private static parseStructuredAcpLine(rawLine: string): string | null {
+  private static parseStructuredAcpLine(rawLine: string, session: ManagedAgentSession): string | null {
     const trimmed = rawLine.trim();
     if (!trimmed) return null;
     if (!trimmed.startsWith('{')) return trimmed;
     try {
       const obj = JSON.parse(trimmed) as Record<string, unknown>;
+      if (obj.type === 'turn.failed' || (obj.type === 'result' && obj.is_error === true)) {
+        const error = obj.error as {message?: string} | undefined;
+        session.agentError = String(error?.message ?? obj.result ?? 'agent_failed');
+        return session.agentError;
+      }
+      if ((obj.type === 'turn.completed' || obj.type === 'result') && obj.usage) {
+        const u = obj.usage as Record<string, number>;
+        if (Number.isInteger(u.input_tokens) && Number.isInteger(u.output_tokens)) {
+          session.usage = { input: u.input_tokens, output: u.output_tokens, cached: u.cached_input_tokens ?? u.cache_read_input_tokens };
+        }
+      }
+      const native = session.harnessId === 'codex' ? obj.thread_id
+        : session.harnessId === 'opencode' ? obj.sessionID
+        : session.harnessId === 'agy' ? obj.conversation_id ?? obj.session_id
+        : session.harnessId === 'claude-code' ? obj.session_id
+        : ['omp', 'pi'].includes(session.harnessId) && obj.type === 'session' ? obj.id : undefined;
+      if (typeof native === 'string' && native) session.nativeSession = native;
+      const part = obj.part as { text?: string } | undefined;
+      if (part?.text) return session.answer = part.text;
+      if (obj.type === 'message_end' && obj.message) {
+        const message = obj.message as {role: string; content: {type: string; text: string}[]};
+        if (message.role === 'assistant') return session.answer = message.content.filter((item) => item.type === 'text').map((item) => item.text).join('\n');
+      }
       // Claude Code stream-json & streaming deltas
       if (obj.type === 'stream_event' && obj.event && typeof obj.event === 'object') {
         const ev = obj.event as Record<string, unknown>;
         if (ev.type === 'content_block_delta' && ev.delta && typeof ev.delta === 'object') {
           const d = ev.delta as Record<string, unknown>;
           if (typeof d.text === 'string' && d.text) return d.text;
-          if (typeof d.thinking === 'string' && d.thinking) return d.thinking;
         }
         return null;
       }
@@ -957,12 +1855,13 @@ export class PipiCliAgentRelayHost {
         }
       }
       if (obj.type === 'result' && typeof obj.result === 'string' && obj.result.trim()) {
-        return obj.result.trim();
+        session.answer = obj.result.trim();
+        return session.outputLines.at(-1) === session.answer ? null : session.answer;
       }
       // Codex exec --json
       if (obj.type === 'item.completed' && obj.item && typeof obj.item === 'object') {
         const item = obj.item as Record<string, unknown>;
-        if (typeof item.text === 'string' && item.text.trim()) return item.text.trim();
+        if (item.type === 'agent_message' && typeof item.text === 'string') return session.answer = item.text.trim();
         if (item.type === 'command_execution' && typeof item.command === 'string') {
           return `⚡ \`${item.command}\`${typeof item.aggregated_output === 'string' && item.aggregated_output.trim() ? '\n```\n' + item.aggregated_output.trim().slice(0, 1200) + '\n```' : ''}`;
         }
@@ -978,7 +1877,7 @@ export class PipiCliAgentRelayHost {
     }
   }
 
-  private static serializeSession(sess: ManagedAgentSession): Record<string, unknown> {
+  private static serializeSession(sess: ManagedAgentSession, includeOutput = true, includeTitle = true): Record<string, unknown> {
     return {
       id: sess.id,
       harnessId: sess.harnessId,
@@ -986,13 +1885,26 @@ export class PipiCliAgentRelayHost {
       mode: sess.mode,
       model: sess.model,
       cwd: sess.cwd,
+      taskTitle: includeTitle ? sess.goal.replace(/\s+/g, ' ').slice(0, 100) : undefined,
+      canHandoff: sess.mode !== 'tui' && !!sess.prompt,
+      taskId: sess.taskId,
+      handoffDurable: !!sess.lastSavedAt,
+      interrupted: sess.interrupted,
+      nextHandoffId: sess.nextHandoff?.id,
       status: sess.status,
       ownerClientId: sess.ownerClientId,
       startedAt: sess.startedAt,
       exitCode: sess.exitCode,
-      outputLines: sess.outputLines.slice(-80),
+      outputLines: includeOutput ? sess.outputLines.slice(-80) : [],
       streamSeq: sess.streamSeq,
     };
+  }
+
+  private sessionInventory(includeTitle = true): Array<Record<string, unknown>> {
+    return [...this.sessions.values()]
+      .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
+      .slice(-50)
+      .map((session) => PipiCliAgentRelayHost.serializeSession(session, false, includeTitle));
   }
 
   private broadcastToSubscribers(subscribers: Set<string>, payload: unknown): void {
@@ -1055,13 +1967,15 @@ export class PipiCliAgentRelayHost {
     modelOverride?: string,
     modeOverride?: string,
     initialSubscriberKey?: string,
+    handoff?: { id: string; taskId: string; goal: string; work?: boolean; tool?: FleetTool;
+      nativeSession?: string; input?: string; output?: string },
   ): ManagedAgentSession {
-    const id = `agt_${randomUUID().slice(0, 8)}`;
+    const id = 'agt_' + (handoff?.id ?? randomUUID().slice(0, 8));
     const normalized = agentId.trim().toLowerCase();
-    const isShell = normalized === 'shell' || normalized === 'sh' || normalized === 'bash' || normalized === 'zsh';
+    const isShell = !handoff?.tool && (normalized === 'shell' || normalized === 'sh' || normalized === 'bash' || normalized === 'zsh');
     const found = isShell
       ? null
-      : this.detectedAgents.find(
+      : this.installedAgents().find(
           (a) =>
             a.id.toLowerCase() === normalized ||
             a.name.toLowerCase() === normalized ||
@@ -1078,7 +1992,7 @@ export class PipiCliAgentRelayHost {
         : rawMode === 'tui'
           ? 'tui'
           : 'cli';
-    const modeTag = selectedMode === 'acp' ? 'ACP' : selectedMode === 'tui' ? 'TUI PTY' : 'CLI';
+    const modeTag = selectedMode === 'acp' ? 'JSON' : selectedMode === 'tui' ? 'TUI PTY' : 'CLI';
     const displayAgentName = isShell ? 'Interactive Shell' : (found?.name ?? agentId);
     const label = `${displayAgentName}${selectedModel ? ` · ${selectedModel}` : ''} [${modeTag}]`;
     const cleanPrompt = prompt.trim();
@@ -1092,6 +2006,12 @@ export class PipiCliAgentRelayHost {
       mode: selectedMode,
       model: selectedModel,
       cwd: targetCwd,
+      prompt: cleanPrompt,
+      goal: handoff?.goal ?? cleanPrompt,
+      taskId: handoff?.taskId ?? randomUUID(),
+      receivedHandoffId: handoff?.work ? undefined : handoff?.id,
+      outputName: handoff?.tool?.output ? basename(handoff.tool.output) : undefined,
+      nativeSession: handoff?.nativeSession,
       status: 'running',
       ownerClientId,
       startedAt: new Date().toISOString(),
@@ -1102,21 +2022,31 @@ export class PipiCliAgentRelayHost {
       subscribers,
       pendingStreamChunk: '',
     };
+    if (!this.persistSession(session)) throw new Error('session_save_failed');
     this.sessions.set(id, session);
 
-    if (isShell || found) {
+    if (isShell || found || handoff?.tool) {
       let binary = found?.binary ?? '';
       let args: string[] = [];
-      if (isShell) {
+      const adapter = Object.hasOwn(this.fleet.agents ?? {}, normalized) ? this.fleet.agents![normalized] : undefined;
+      if (handoff?.tool || adapter) {
+        const tool = handoff?.tool;
+        binary = tool?.command || adapter!.command;
+        const template = tool ? tool.args ?? [] : selectedMode === 'tui' ? adapter!.interactiveArgs ?? adapter!.args : adapter!.args;
+        args = template.map((arg) => arg === '{prompt}' ? cleanPrompt : arg === '{goal}' ? session.goal
+          : arg === '{session}' ? handoff?.nativeSession ?? '' : arg === '{input}' ? handoff?.input ?? '' : arg === '{output}' ? handoff?.output ?? '' : arg);
+      } else if (isShell) {
         binary = platform() === 'win32' ? 'cmd.exe' : (process.env.SHELL || '/bin/bash');
         args = platform() === 'win32' ? [] : ['-i'];
+      } else if (found?.id === 'pipibot-local') {
+        args = ['run', this.fleet.fallbackModel!, cleanPrompt];
       } else if (found) {
         if (selectedMode === 'acp') {
-          // Structured ACP / JSON-stream protocol
+          // The legacy acp wire value selects each CLI’s structured JSON output.
           if (found.id === 'claude-code') {
             args = selectedModel
-              ? ['--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--model', selectedModel, '-p', cleanPrompt]
-              : ['--output-format', 'stream-json', '--verbose', '--include-partial-messages', '-p', cleanPrompt];
+              ? ['--output-format', 'stream-json', '--verbose', '--model', selectedModel, '-p', cleanPrompt]
+              : ['--output-format', 'stream-json', '--verbose', '-p', cleanPrompt];
           } else if (found.id === 'codex') {
             args = selectedModel ? ['exec', '--json', '-m', selectedModel, cleanPrompt] : ['exec', '--json', cleanPrompt];
           } else if (found.id === 'pi' || found.id === 'omp') {
@@ -1124,7 +2054,7 @@ export class PipiCliAgentRelayHost {
           } else if (found.id === 'opencode') {
             args = selectedModel ? ['run', '--format', 'json', '-m', selectedModel, cleanPrompt] : ['run', '--format', 'json', cleanPrompt];
           } else if (found.id === 'agy') {
-            args = selectedModel ? ['--model', selectedModel, '-p', cleanPrompt] : ['-p', cleanPrompt];
+            args = ['--output-format', 'stream-json', ...(selectedModel ? ['--model', selectedModel] : []), '-p', cleanPrompt];
           } else {
             args = cleanPrompt ? [cleanPrompt] : [];
           }
@@ -1137,7 +2067,7 @@ export class PipiCliAgentRelayHost {
           } else if (found.id === 'pi' || found.id === 'omp') {
             args = [...(selectedModel ? ['--model', selectedModel] : []), ...(cleanPrompt ? [cleanPrompt] : [])];
           } else if (found.id === 'opencode') {
-            args = [...(selectedModel ? ['-m', selectedModel] : []), ...(cleanPrompt ? [cleanPrompt] : [])];
+            args = [...(selectedModel ? ['-m', selectedModel] : []), ...(cleanPrompt ? ['--prompt', cleanPrompt] : [])];
           } else if (found.id === 'agy') {
             args = [...(selectedModel ? ['--model', selectedModel] : []), ...(cleanPrompt ? ['-i', cleanPrompt] : [])];
           } else {
@@ -1153,17 +2083,33 @@ export class PipiCliAgentRelayHost {
             args = selectedModel ? ['--model', selectedModel, '-p', cleanPrompt] : ['-p', cleanPrompt];
           } else if (found.id === 'agy') {
             args = selectedModel ? ['--model', selectedModel, '-p', cleanPrompt] : ['-p', cleanPrompt];
+          } else if (found.id === 'opencode') {
+            args = ['run', ...(selectedModel ? ['-m', selectedModel] : []), cleanPrompt];
           } else {
             args = cleanPrompt ? [cleanPrompt] : [];
           }
         }
       }
 
+      if (handoff?.nativeSession && found) {
+        const ref = handoff.nativeSession;
+        if (found.id === 'codex') args = selectedMode === 'tui' ? ['resume', ref, ...args] : ['exec', 'resume', ...args.slice(1, -1), ref, cleanPrompt];
+        if (found.id === 'claude-code') args.unshift('--resume', ref);
+        if (found.id === 'agy') args.unshift('--conversation', ref);
+        if (found.id === 'opencode') args.splice(selectedMode === 'tui' ? 0 : 1, 0, '--session', ref);
+        if (found.id === 'omp') args.unshift('--resume=' + ref);
+        if (found.id === 'pi') args.unshift('--session', ref);
+      }
+      if (platform() === 'win32' && /\.[cm]?js$/i.test(binary)) {
+        args.unshift(binary);
+        binary = process.execPath;
+      }
       let proc: ChildProcess;
       if (selectedMode === 'tui' && platform() !== 'win32') {
         const ptyEnv = { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor', COLUMNS: '120', LINES: '36' };
         if (platform() === 'darwin') {
-          proc = spawn('script', ['-q', '/dev/null', binary, ...args], {
+          // macOS script rejects Node's socket-backed stdin. Feed it a POSIX pipe, keeping argv literal.
+          proc = spawn('/bin/bash', ['-c', 'exec /usr/bin/script -q /dev/null "$@" < <(/bin/cat 2>/dev/null)', 'script', binary, ...args], {
             cwd: targetCwd,
             stdio: ['pipe', 'pipe', 'pipe'],
             env: ptyEnv,
@@ -1180,11 +2126,13 @@ export class PipiCliAgentRelayHost {
         proc = spawn(binary, args, {
           cwd: targetCwd,
           stdio: ['pipe', 'pipe', 'pipe'],
-          env: { ...process.env, FORCE_COLOR: '1' },
+          env: selectedMode === 'acp' ? process.env : { ...process.env, FORCE_COLOR: '1' },
         });
       }
 
       session.proc = proc;
+      if (selectedMode !== 'tui') proc.stdin?.end();
+      else proc.once('exit', () => proc.stdin?.end());
       if (isShell && cleanPrompt && proc.stdin?.writable) {
         setTimeout(() => {
           if (proc.stdin?.writable) proc.stdin.write(`${cleanPrompt}\r`);
@@ -1192,14 +2140,13 @@ export class PipiCliAgentRelayHost {
       }
 
       let lineBuf = '';
-      const append = (chunk: Buffer) => {
-        const rawText = chunk.toString('utf8');
+      const append = (rawText: string) => {
         if (selectedMode === 'acp') {
           lineBuf += rawText;
           const parts = lineBuf.split(/\r?\n/);
           lineBuf = parts.pop() ?? '';
           for (const p of parts) {
-            const parsed = PipiCliAgentRelayHost.parseStructuredAcpLine(p);
+            const parsed = PipiCliAgentRelayHost.parseStructuredAcpLine(p, session);
             if (parsed) {
               session.outputLines.push(parsed);
               const needsNl = !parsed.endsWith('\n') && parsed.length > 24;
@@ -1220,12 +2167,25 @@ export class PipiCliAgentRelayHost {
         if (session.outputLines.length > 400) {
           session.outputLines.splice(0, session.outputLines.length - 400);
         }
+        if (this.sessionDir && selectedMode !== 'tui' && Date.now() - (session.lastSavedAt ?? 0) > 1500) {
+          this.persistSession(session);
+        }
       };
-      proc.stdout?.on('data', append);
-      proc.stderr?.on('data', append);
-      proc.on('exit', (code) => {
+      proc.stdout?.setEncoding('utf8').on('data', append);
+      proc.stderr?.setEncoding('utf8').on('data', selectedMode === 'acp' ? (text: string) => {
+        session.outputLines.push(text.trim());
+        if (session.outputLines.length > 400) session.outputLines.shift();
+        this.queueSessionStream(session, text);
+      } : append);
+      let spawnFailed = false;
+      proc.on('error', (err) => {
+        spawnFailed = true;
+        session.outputLines.push(err.message);
+        this.queueSessionStream(session, `\n${err.message}\n`);
+      });
+      proc.on('close', (code) => {
         if (selectedMode === 'acp' && lineBuf.trim()) {
-          const parsed = PipiCliAgentRelayHost.parseStructuredAcpLine(lineBuf);
+          const parsed = PipiCliAgentRelayHost.parseStructuredAcpLine(lineBuf, session);
           if (parsed) {
             session.outputLines.push(parsed);
             this.queueSessionStream(session, `${parsed}\n`);
@@ -1234,8 +2194,11 @@ export class PipiCliAgentRelayHost {
         }
         this.flushSessionStream(session);
         session.status = 'exited';
-        session.exitCode = code ?? 0;
+        session.exitCode = session.agentError && code === 0 ? 1 : code ?? (spawnFailed ? 127 : 128);
         session.proc = undefined;
+        this.persistSession(session);
+        this.reportHandoff(session);
+        void this.submitHandoff(session);
         session.streamSeq += 1;
         this.broadcastToSubscribers(session.subscribers, {
           kind: 'agent_stream',
@@ -1252,6 +2215,7 @@ export class PipiCliAgentRelayHost {
       session.exitCode = 127;
       session.outputLines.push(`未在本机检测到 Agent：${agentId}`);
       session.rawBuffer += `未在本机检测到 Agent：${agentId}\n`;
+      this.persistSession(session);
     }
     return session;
   }
@@ -1342,7 +2306,8 @@ export class PipiCliAgentRelayHost {
       arch: arch(),
       cliVersion: PIPIBOT_CLI_VERSION,
       cliSha256,
-      autoUpgradeEnabled: isAutoUpgradeEnabled(),
+      autoUpgradeEnabled: this.autoUpgradeEnabled(),
+      managedNodePolicyRevision: this.managedNodePolicy?.revision,
       uptimeSeconds: Math.floor(uptime()),
       cpuCount: cpus().length,
       totalMemoryMB: Math.round(totalmem() / (1024 * 1024)),
@@ -1350,7 +2315,7 @@ export class PipiCliAgentRelayHost {
       workspacePath: this.workspacePath,
       gitBranch,
       gitDirtyCount,
-      installedAgents: this.detectedAgents,
+      installedAgents: this.installedAgents(),
       activeSessions: [...this.sessions.values()].filter((s) => s.status === 'running').length,
     };
   }
@@ -1914,8 +2879,11 @@ export class PipiCliAgentRelayHost {
 
     // Privileged endpoints require same-account token verification
     const requiresAuth =
+      path.startsWith('/api/work/') ||
+      path.startsWith('/api/system/') ||
       path === '/api/shell/exec' ||
-      path === '/api/agents/run' ||
+      path === '/api/agents' ||
+      path.startsWith('/api/agents/') ||
       path === '/api/v1/mobile/chat' ||
       path === '/api/files/read' ||
       path === '/api/files/list' ||
@@ -1923,6 +2891,7 @@ export class PipiCliAgentRelayHost {
       path.includes('/attach') ||
       path.includes('/input') ||
       path.includes('/stop') ||
+      path.endsWith('/handoff') ||
       path.includes('/takeover');
 
     if (requiresAuth) {
@@ -1932,9 +2901,15 @@ export class PipiCliAgentRelayHost {
       }
     }
 
+    if (path.startsWith('/api/work/') && method === 'POST') {
+      try { return { status: 200, body: await this.workRequest(path.slice(10), body) }; }
+      catch (error) { return { status: 400, body: { error: error instanceof Error ? error.message : 'request_failed' } }; }
+    }
+
     // WebUI Companion `/api/v1/mobile/snapshot` compatibility for Linux/CLI nodes
     if (path === '/api/v1/mobile/snapshot' && method === 'GET') {
-      const bots = this.detectedAgents.map((a) => ({
+      const harnesses = this.installedAgents();
+      const bots = harnesses.map((a) => ({
         id: a.id,
         name: a.name,
         role: `纯外接 CLI Harness · ${a.defaultModel}`,
@@ -1951,7 +2926,7 @@ export class PipiCliAgentRelayHost {
           platform: platform(),
           workspacePath: this.workspacePath,
           bots,
-          harnesses: this.detectedAgents,
+          harnesses,
           messages: this.chatMessages.slice(-80),
           approvals: [],
           draftGates: [],
@@ -1960,7 +2935,7 @@ export class PipiCliAgentRelayHost {
           triggers: [],
           sentinelIssues: [],
           usageSummary: { todayCostUSD: 0 },
-          sessions: [...this.sessions.values()].map((s) => PipiCliAgentRelayHost.serializeSession(s)),
+          sessions: this.sessionInventory(await this.verifyPeerToken(req.token)),
           browser: {
             running: this.browser.running,
             url: this.browser.url,
@@ -2002,7 +2977,7 @@ export class PipiCliAgentRelayHost {
       if (sess.proc) {
         sess.proc.stdout?.on('data', syncOutput);
         sess.proc.stderr?.on('data', syncOutput);
-        sess.proc.on('exit', syncOutput);
+        sess.proc.on('close', syncOutput);
       } else {
         syncOutput();
       }
@@ -2157,8 +3132,8 @@ export class PipiCliAgentRelayHost {
         body: {
           deviceName: this.deviceName,
           workspacePath: this.workspacePath,
-          installedAgents: this.detectedAgents,
-          sessions: [...this.sessions.values()].map((s) => PipiCliAgentRelayHost.serializeSession(s)),
+          installedAgents: this.installedAgents(),
+          sessions: this.sessionInventory(),
         },
       };
     }
@@ -2170,19 +3145,51 @@ export class PipiCliAgentRelayHost {
       return { status: 200, body: { ok: true, session: PipiCliAgentRelayHost.serializeSession(sess) } };
     }
 
+    const handoffMatch = /^\/api\/agents\/([a-zA-Z0-9_-]+)\/handoff$/.exec(path);
+    if (handoffMatch && (method === 'GET' || method === 'POST')) {
+      const sess = this.sessions.get(handoffMatch[1]!);
+      if (!sess) return { status: 404, body: { error: 'session_not_found' } };
+      if (method === 'POST') return this.planHandoff(sess, body);
+      if (sess.mode === 'tui' || !sess.prompt) return { status: 400, body: { error: 'handoff_requires_headless_session' } };
+      if (sess.status === 'running' && !this.sessionDir) return { status: 409, body: { error: 'session_still_running' } };
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          source: this.deviceName,
+          cwd: sess.cwd,
+          agent: sess.harnessId,
+          mode: sess.mode,
+          exitCode: sess.exitCode,
+          running: sess.status === 'running',
+          interrupted: sess.interrupted ?? false,
+          prompt: sess.goal,
+          recentOutput: this.handoffOutput(sess),
+        },
+      };
+    }
+
     if (path === '/api/agents/run' && method === 'POST') {
       const agent = String(body.agent ?? this.detectedAgents[0]?.id ?? 'shell');
-      const mode = typeof body.mode === 'string' ? body.mode : (agent === 'shell' ? 'tui' : 'tui');
+      const mode = typeof body.mode === 'string' ? body.mode : (agent === 'shell' ? 'tui' : 'cli');
       const model = typeof body.model === 'string' ? body.model : undefined;
       const prompt = String(body.prompt ?? '').trim();
       if (!prompt && mode !== 'tui' && agent !== 'shell') {
         return { status: 400, body: { error: 'empty_prompt' } };
       }
+      const harness = this.detectedAgents.find((a) => a.id === agent);
+      if (mode === 'tui' && harness && !harness.supportedModes.includes('tui')) {
+        return { status: 400, body: { error: 'interactive_unavailable' } };
+      }
+      const cwd = typeof body.cwd === 'string' ? body.cwd : undefined;
+      if (!statSync(this.resolveTargetPath(cwd), { throwIfNoEntry: false })?.isDirectory()) {
+        return { status: 400, body: { error: 'workspace_not_found' } };
+      }
       const sess = this.startAgentSession(
         agent,
         prompt,
         clientId,
-        typeof body.cwd === 'string' ? body.cwd : undefined,
+        cwd,
         model,
         mode,
         subKey,
@@ -2266,7 +3273,6 @@ export class PipiCliAgentRelayHost {
       const sess = this.sessions.get(stopMatch[1]!);
       if (!sess) return { status: 404, body: { error: 'session_not_found' } };
       sess.proc?.kill('SIGTERM');
-      sess.status = 'exited';
       return { status: 200, body: { ok: true } };
     }
 
@@ -2284,6 +3290,8 @@ export class PipiCliAgentRelayHost {
   }
 
   async start(): Promise<void> {
+    await this.listenDirect();
+    if (this.fleet.home) this.workTimer = setInterval(() => { void this.scheduleWork(); }, 2000);
     const wsUrl = this.auth.relayOrigin.replace(/^http/, 'ws') + '/ws';
     const plat = platform() === 'darwin' ? 'macos' : platform() === 'win32' ? 'windows' : 'linux';
 
@@ -2297,6 +3305,13 @@ export class PipiCliAgentRelayHost {
       if (this.stopped) return;
       const ws = new WebSocket(wsUrl);
       this.ws = ws;
+      const heartbeat = setInterval(() => {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: 'ping' }));
+          for (const session of this.sessions.values()) void this.submitHandoff(session);
+        }
+      }, 30_000);
+      heartbeat.unref?.();
 
       ws.addEventListener('open', () => {
         ws.send(
@@ -2309,6 +3324,13 @@ export class PipiCliAgentRelayHost {
             hostPubKey: this.auth.hostPublicKeyB64Url,
             capabilities: this.detectedAgents.map((a) => a.name),
             workspacePath: this.workspacePath,
+            managedNodeVersion: PIPIBOT_CLI_VERSION,
+            direct: this.directURLs,
+            runtime: { role: this.fleet.home ? 'home' : 'worker', arch: arch(), cores: cpus().length,
+              memoryMB: Math.round(totalmem() / 1048576), tags: this.fleet.tags ?? [], tools: Object.keys(this.fleet.tools ?? {}) },
+            handoffHarnesses: this.sessionDir ? this.detectedAgents.map(({ id, name, supportedModes }) => ({
+              id, name, supportedModes: platform() === 'win32' ? supportedModes.filter((m) => m !== 'tui') : supportedModes,
+            })) : undefined,
           }),
         );
         console.log(`[pipibot-up] 🟢 已加密连接至 ${this.auth.relayOrigin} (hostId=${this.auth.hostId})`);
@@ -2317,6 +3339,27 @@ export class PipiCliAgentRelayHost {
       ws.addEventListener('message', async (event) => {
         try {
           const msg = JSON.parse(String(event.data)) as Record<string, unknown>;
+          if (msg.type === 'registered') {
+            for (const session of this.sessions.values()) {
+              this.reportHandoff(session);
+              void this.submitHandoff(session);
+            }
+            return;
+          }
+          if (msg.type === 'managed_handoff' && this.sessionDir && typeof msg.id === 'string' && typeof msg.taskId === 'string') {
+            await this.receiveHandoff(msg.id, msg.taskId, msg.envelope as Parameters<PipiCliAgentRelayHost['openEnvelope']>[0]);
+            return;
+          }
+          if (msg.type === 'managed_node_policy') {
+            const policy = msg.policy as ManagedNodePolicy;
+            this.managedNodePolicy = policy;
+            ws.send(JSON.stringify({
+              type: 'managed_node_policy_applied',
+              revision: policy.revision,
+              autoUpgradeEnabled: this.autoUpgradeEnabled(),
+            }));
+            return;
+          }
           if (msg.type === 'client_status' && msg.online === false && typeof msg.clientId === 'string') {
             const prefix = `${msg.clientId}:`;
             for (const key of [...this.clientKeys.keys()]) {
@@ -2357,6 +3400,7 @@ export class PipiCliAgentRelayHost {
       });
 
       ws.addEventListener('close', () => {
+        clearInterval(heartbeat);
         if (!this.stopped) {
           console.log('[pipibot-up] 连接断开，3 秒后自动重连...');
           setTimeout(connect, 3000);
@@ -2380,7 +3424,7 @@ export class PipiCliAgentRelayHost {
     this.pendingUpgradeRestart = true;
     const attemptRestart = () => {
       if (this.stopped) return;
-      if (this.hasActiveRunningSessions()) {
+      if (this.hasActiveRunningSessions() || this.executing.size) {
         setTimeout(attemptRestart, 5_000);
         return;
       }
@@ -2398,7 +3442,7 @@ export class PipiCliAgentRelayHost {
         const logFd = openSync(daemonLogPath(), 'a');
         const child = spawn(
           process.execPath,
-          ['--dns-result-order=ipv4first', '--experimental-strip-types', '--no-warnings', scriptPath, 'up', '--workspace', this.workspacePath, '--name', this.deviceName],
+          ['--dns-result-order=ipv4first', '--experimental-strip-types', '--no-warnings', scriptPath, 'up', '--workspace', this.workspacePath, '--name', this.deviceName, ...(this.fleet.home ? ['--home'] : [])],
           {
             cwd: this.workspacePath,
             detached: true,
@@ -2426,7 +3470,7 @@ export class PipiCliAgentRelayHost {
     if (isInsideGitSourceCheckout(scriptPath)) return;
 
     const runCheck = async () => {
-      if (this.stopped || this.pendingUpgradeRestart) return;
+      if (this.stopped || this.pendingUpgradeRestart || !this.autoUpgradeEnabled()) return;
       try {
         const res = await checkAndUpgradeCli({
           relayOrigin: this.auth.relayOrigin,
@@ -2452,6 +3496,8 @@ export class PipiCliAgentRelayHost {
   }
 
   stop(): void {
+    this.directServer?.close();
+    clearInterval(this.workTimer);
     this.stopped = true;
     if (this.autoUpgradeStartupTimer) {
       clearTimeout(this.autoUpgradeStartupTimer);
@@ -2465,6 +3511,10 @@ export class PipiCliAgentRelayHost {
     this.stopBrowser();
     for (const s of this.sessions.values()) {
       if (s.flushTimer) clearTimeout(s.flushTimer);
+      if (s.status === 'running') {
+        s.interrupted = true;
+        this.persistSession(s);
+      }
       s.proc?.kill('SIGTERM');
     }
   }
@@ -2774,8 +3824,11 @@ async function runStandaloneCli(argv: string[]): Promise<void> {
     }
 
     const host = new PipiCliAgentRelayHost(auth, {
+      configPath: join(dirname(cliAuthFilePath()), 'fleet.json'),
+      home: hasFlag('--home'),
       deviceName: flag('--name'),
       workspacePath: flag('--workspace') ?? process.cwd(),
+      sessionDir: join(dirname(cliAuthFilePath()), 'cli-sessions', auth.user.id, auth.hostId),
     });
     const shutdown = () => {
       console.log('\n[pipibot-up] 正在优雅关闭...');
@@ -2792,7 +3845,7 @@ async function runStandaloneCli(argv: string[]): Promise<void> {
 
 用法:
   pipibot login                     使用统一账号授权登录（支持 Google / GitHub / 邮箱验证码）
-  pipibot up [-d] [--name 名称] [--workspace 目录]
+  pipibot up [-d] [--home] [--name 名称] [--workspace 目录]
                                     接入端到端加密中转并上报本机 Agent Harness（加 -d 后台常驻）
   pipibot status                    查看后台守护进程运行状态
   pipibot logs                      查看后台守护进程最近日志

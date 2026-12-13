@@ -15,6 +15,14 @@ public struct PipiAccountUser: Codable, Sendable, Equatable, Identifiable {
     public let providers: [String]
 }
 
+public struct PipiDeviceRuntime: Codable, Sendable, Equatable {
+    public let role: String
+    public let arch: String
+    public let version: String?
+    public let tools: [String]
+    public let tags: [String]
+}
+
 public struct PipiAccountDevice: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let userId: String
@@ -26,6 +34,9 @@ public struct PipiAccountDevice: Codable, Sendable, Equatable, Identifiable {
     public let workspacePath: String?
     public let isOnline: Bool
     public let lastSeenAt: String
+    public var runtime: PipiDeviceRuntime? = nil
+    public var direct: [String]? = nil
+    public let handoffHarnesses: [PipiFleetHarness]?
 }
 
 @MainActor
@@ -39,6 +50,9 @@ public final class PipiAccountClient {
     public private(set) var isBusy: Bool = false
     public private(set) var statusMessage: String? = nil
     public private(set) var pendingBrowserUserCode: String? = nil
+    public private(set) var browserVerificationURL: URL?
+    public private(set) var managedNodePolicy: PipiFleetPolicy?
+    public private(set) var managedNodes: [String: PipiFleetNodeStatus] = [:]
 
     private let secretStore: any PipiSecretStore
     private let session: URLSession
@@ -51,6 +65,11 @@ public final class PipiAccountClient {
 
     public var isSignedIn: Bool {
         currentUser != nil && (accessToken?.isEmpty == false)
+    }
+
+    public var fleet: PipiFleetClient? {
+        guard let token = accessToken, !token.isEmpty else { return nil }
+        return PipiFleetClient(relayOrigin: relayOrigin, token: token, http: session)
     }
 
     public init(
@@ -158,9 +177,12 @@ public final class PipiAccountClient {
         var req = URLRequest(url: url)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = try? JSONSerialization.data(withJSONObject: [
-            "clientLabel": "PiPiBot Mac (\(Host.current().localizedName ?? "Mac"))"
-        ])
+        #if os(macOS)
+        let label = Host.current().localizedName ?? "Mac"
+        #else
+        let label = "iOS"
+        #endif
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["clientLabel": "PiPiBot (\(label))"])
 
         do {
             let (data, _) = try await session.data(for: req)
@@ -172,6 +194,7 @@ public final class PipiAccountClient {
             }
             let flow = try JSONDecoder().decode(StartResp.self, from: data)
             self.pendingBrowserUserCode = flow.userCode
+            self.browserVerificationURL = URL(string: flow.verificationUrl)
             self.statusMessage = "请在浏览器完成 Apple / GitHub / Google 登录并确认授权码 \(flow.userCode)"
             self.isBusy = false
 
@@ -194,6 +217,7 @@ public final class PipiAccountClient {
                     }
                 }
                 self?.pendingBrowserUserCode = nil
+                self?.browserVerificationURL = nil
             }
         } catch {
             self.isBusy = false
@@ -219,6 +243,7 @@ public final class PipiAccountClient {
                 secretStore.setSecret(token, for: Self.tokenSecretKey)
                 self.currentUser = user
                 self.pendingBrowserUserCode = nil
+                self.browserVerificationURL = nil
                 self.statusMessage = "已登录 \(user.email ?? user.displayName)"
                 await refreshProfile()
                 return true
@@ -241,6 +266,8 @@ public final class PipiAccountClient {
               let url = URL(string: "\(relayOrigin)/api/auth/me") else {
             self.currentUser = nil
             self.devices = []
+            self.managedNodes = [:]
+            self.managedNodePolicy = nil
             return
         }
         var req = URLRequest(url: url)
@@ -251,16 +278,22 @@ public final class PipiAccountClient {
                 secretStore.deleteSecret(for: Self.tokenSecretKey)
                 self.currentUser = nil
                 self.devices = []
+                self.managedNodes = [:]
+                self.managedNodePolicy = nil
                 return
             }
             struct MeResp: Decodable {
                 let ok: Bool
                 let user: PipiAccountUser?
                 let devices: [PipiAccountDevice]?
+                let managedNodes: [String: PipiFleetNodeStatus]?
+                let managedNodePolicy: PipiFleetPolicy?
             }
             let decoded = try JSONDecoder().decode(MeResp.self, from: data)
             self.currentUser = decoded.user
             self.devices = decoded.devices ?? []
+            self.managedNodes = decoded.managedNodes ?? [:]
+            self.managedNodePolicy = decoded.managedNodePolicy
         } catch {
             // Keep cached state on transient network drop
         }
@@ -336,6 +369,7 @@ public final class PipiAccountClient {
         pollTask?.cancel()
         pollTask = nil
         pendingBrowserUserCode = nil
+        browserVerificationURL = nil
         if let token = accessToken, !token.isEmpty,
            let url = URL(string: "\(relayOrigin)/api/auth/logout") {
             var req = URLRequest(url: url)
@@ -346,6 +380,8 @@ public final class PipiAccountClient {
         secretStore.deleteSecret(for: Self.tokenSecretKey)
         currentUser = nil
         devices = []
+        managedNodes = [:]
+        managedNodePolicy = nil
         statusMessage = nil
     }
 }

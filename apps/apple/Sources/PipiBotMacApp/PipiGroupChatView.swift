@@ -71,14 +71,21 @@ public struct PipiGroupChatView: View {
 
                     topicSwitcherStrip(group: group)
 
+                    collaborationOverview(group: group, members: members)
+
                     let lanes = store.activeLanes(forGroup: group.id)
                     if !lanes.isEmpty {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: PipiTokens.spacing8) {
                                 ForEach(lanes) { lane in
+                                    let laneBot = store.personas.first(where: { $0.id == lane.personaId })
+                                    let laneHostOnline = laneBot.map(isHostOnline) ?? true
                                     HStack(spacing: 6) {
                                         ProgressView()
                                             .controlSize(.mini)
+                                        Circle()
+                                            .fill(laneHostOnline ? PipiTokens.stateSuccess : PipiTokens.stateError)
+                                            .frame(width: 5, height: 5)
                                         Text("\(lane.personaName) [\(lane.hostLabel)]")
                                             .font(PipiTokens.fontMicro.weight(.semibold))
                                             .foregroundStyle(PipiTokens.textPrimary)
@@ -94,6 +101,8 @@ public struct PipiGroupChatView: View {
                                                 .foregroundStyle(PipiTokens.textMuted)
                                         }
                                         .buttonStyle(.plain)
+                                        .help(s.t("停止此协作分支", "Stop this collaboration lane"))
+                                        .accessibilityLabel(s.t("停止 \(lane.personaName) 的协作分支", "Stop \(lane.personaName)'s collaboration lane"))
                                     }
                                     .padding(.horizontal, 10)
                                     .padding(.vertical, 5)
@@ -314,6 +323,110 @@ public struct PipiGroupChatView: View {
     // MARK: - Swarm Assignments Board
 
     @ViewBuilder
+    private func collaborationOverview(group: PipiGroupChat, members: [PipiBotPersona]) -> some View {
+        let assignments = group.assignments
+        let activeLaneCount = store.activeLanes(forGroup: group.id).count
+        let workingCount = max(assignments.filter { $0.status == .working }.count, activeLaneCount)
+        let doneCount = assignments.filter { $0.status == .done }.count
+        let failedCount = assignments.filter { $0.status == .failed }.count
+        let offlineCount = members.filter { !$0.isRemoteHost || isHostOnline($0) }.count
+        let attentionCount = failedCount + (members.count - offlineCount)
+        let hostLabels = collaborationHostLabels(group: group, members: members)
+
+        Button {
+            onOpenMembersInspector?()
+        } label: {
+            HStack(spacing: PipiTokens.spacing12) {
+                Image(systemName: group.swarmMode.iconName)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PipiTokens.soulPrimary)
+                    .frame(width: 26, height: 26)
+                    .background(PipiTokens.soulPrimary.opacity(0.1), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(s.t("协同总览", "Collaboration overview"))
+                        .font(PipiTokens.fontCaption.weight(.semibold))
+                        .foregroundStyle(PipiTokens.textPrimary)
+                    Text(collaborationOverviewSubtitle(
+                        group: group,
+                        memberCount: members.count,
+                        activeLaneCount: activeLaneCount,
+                        hostLabels: hostLabels
+                    ))
+                    .font(PipiTokens.fontMicro)
+                    .foregroundStyle(PipiTokens.textMuted)
+                    .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: PipiTokens.spacing8) {
+                    overviewMetric(value: doneCount, label: s.t("完成", "Done"), color: PipiTokens.stateSuccess)
+                    overviewMetric(value: workingCount, label: s.t("执行", "Working"), color: PipiTokens.soulPrimary)
+                    if attentionCount > 0 {
+                        overviewMetric(value: attentionCount, label: s.t("需处理", "Attention"), color: PipiTokens.stateError)
+                    }
+                }
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(PipiTokens.textMuted)
+            }
+            .padding(.horizontal, PipiTokens.spacing16)
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PipiPressButtonStyle(pressedScale: 0.99))
+        .help(s.t("查看成员、任务与执行节点", "View members, tasks, and execution nodes"))
+        .accessibilityLabel(s.t("协同总览，查看成员、任务与执行节点", "Collaboration overview, view members, tasks, and execution nodes"))
+        .background(PipiTokens.bgSurface.opacity(0.72))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(PipiTokens.borderSubtle)
+                .frame(height: 1)
+        }
+    }
+
+    private func overviewMetric(value: Int, label: String, color: Color) -> some View {
+        VStack(alignment: .trailing, spacing: 1) {
+            Text("\(value)")
+                .font(PipiTokens.fontMonoSmall.weight(.semibold))
+                .monospacedDigit()
+                .foregroundStyle(color)
+            Text(label)
+                .font(PipiTokens.fontMicro)
+                .foregroundStyle(PipiTokens.textMuted)
+        }
+        .fixedSize()
+    }
+
+    private func collaborationHostLabels(group: PipiGroupChat, members: [PipiBotPersona]) -> [String] {
+        let ids = Set(members.map(\.hostId))
+        return ids.sorted().map { hostId in
+            if hostId == PipiHostDescriptor.localHostId {
+                return s.t("本机 Mac", "Local Mac")
+            }
+            return members.first(where: { $0.hostId == hostId })?.hostBadgeLabel(lang) ?? hostId
+        }
+    }
+
+    private func collaborationOverviewSubtitle(
+        group: PipiGroupChat,
+        memberCount: Int,
+        activeLaneCount: Int,
+        hostLabels: [String]
+    ) -> String {
+        let memberText = s.t("\(memberCount) 个智能体", "\(memberCount) agents")
+        let laneText = activeLaneCount > 0
+            ? s.t("\(activeLaneCount) 路并行执行", "\(activeLaneCount) lanes running")
+            : s.t("当前空闲", "Idle")
+        let hostText = hostLabels.isEmpty
+            ? s.t("未指定节点", "No node")
+            : hostLabels.joined(separator: " · ")
+        return "\(memberText) · \(laneText) · \(hostText)"
+    }
+
+    @ViewBuilder
     private func assignmentsBoard(group: PipiGroupChat) -> some View {
         let doneCount = group.assignments.filter { $0.status == .done }.count
         VStack(alignment: .leading, spacing: PipiTokens.spacing8) {
@@ -365,6 +478,8 @@ public struct PipiGroupChatView: View {
     private func assignmentCard(_ item: PipiSwarmTaskAssignment) -> some View {
         let bot = store.personas.first(where: { $0.id == item.personaId })
         let botColor = bot.map { PipiTokens.color(for: $0.accent) } ?? PipiTokens.soulPrimary
+        let hostLabel = bot?.hostBadgeLabel(lang) ?? s.t("未指定节点", "No node")
+        let hostIsOnline = bot.map(isHostOnline) ?? true
 
         HStack(alignment: .top, spacing: PipiTokens.spacing8) {
             if let bot {
@@ -387,12 +502,24 @@ public struct PipiGroupChatView: View {
                     item.waveIndex.map { "W\($0)" },
                     item.rolePreset,
                     item.harnessLabel,
-                    item.worktreeBranch != nil ? "worktree" : nil
+                    item.worktreeBranch != nil ? "worktree" : nil,
+                    item.dependsOn.map { depends in
+                        depends.isEmpty ? nil : s.t("依赖 \(depends.count)", "\(depends.count) deps")
+                    } ?? nil
                 ].compactMap { $0 }
                 if !metaParts.isEmpty {
                     Text(metaParts.joined(separator: " · "))
                         .font(PipiTokens.fontMicro)
                         .foregroundStyle(PipiTokens.textMuted)
+                        .lineLimit(1)
+                }
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(hostIsOnline ? PipiTokens.stateSuccess : PipiTokens.stateError)
+                        .frame(width: 5, height: 5)
+                    Text(hostIsOnline ? hostLabel : s.t("节点离线 · \(hostLabel)", "Node offline · \(hostLabel)"))
+                        .font(PipiTokens.fontMicro)
+                        .foregroundStyle(hostIsOnline ? PipiTokens.textMuted : PipiTokens.stateError)
                         .lineLimit(1)
                 }
             }
@@ -404,6 +531,11 @@ public struct PipiGroupChatView: View {
             RoundedRectangle(cornerRadius: PipiTokens.radiusSM, style: .continuous)
                 .strokeBorder(item.status == .working ? botColor.opacity(0.45) : PipiTokens.borderSubtle, lineWidth: 1)
         )
+    }
+
+    private func isHostOnline(_ persona: PipiBotPersona) -> Bool {
+        guard persona.isRemoteHost else { return true }
+        return store.enrolledRemoteDevices.first(where: { $0.hostId == persona.hostId })?.isOnline ?? false
     }
 
     @ViewBuilder

@@ -391,7 +391,9 @@ public actor PipiBrowserCUADriver {
     public let persistentProfileDirectory: URL?
     public let remoteCDPEndpoint: String?
 
+    #if os(macOS)
     private var managedProcess: Process?
+    #endif
     private var managedProfileDir: URL?
     private var debugPort: Int = 0
     private var attachedExternal: Bool = false
@@ -804,12 +806,14 @@ public actor PipiBrowserCUADriver {
             cont.resume(throwing: PipiBrowserCUAError.cdpUnavailable("Browser session closed"))
         }
 
+        #if os(macOS)
         if let proc = managedProcess {
             if proc.isRunning {
                 proc.terminate()
             }
             managedProcess = nil
         }
+        #endif
         if let dir = managedProfileDir {
             // Preserve persistent teammate browser profiles so LinkedIn / X / Reddit cookies survive restarts!
             if persistentProfileDirectory == nil {

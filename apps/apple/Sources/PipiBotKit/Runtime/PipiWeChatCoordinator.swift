@@ -395,6 +395,8 @@ public final class PipiWeChatConversationCoordinator {
         7. 检查 GitHub Release 版本更新
         8. 常用 Mac 能力说明（截屏 / 语音 / 文件 / Codex）
 
+        节点调度：发送 /fleet 查看派工、状态查询和跨节点接力指令。
+
         提示：随时发送「菜单」打开本菜单，「取消」退出当前引导。
         """
     }

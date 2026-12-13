@@ -71,6 +71,7 @@ public enum PipiRemoteNodeClient {
         method: String,
         path: String,
         bodyJSONData: Data? = nil,
+        direct: [String] = [],
         timeoutSeconds: TimeInterval = 30
     ) async -> PipiRemoteNodeRPCResult {
         #if canImport(CryptoKit)
@@ -104,27 +105,6 @@ public enum PipiRemoteNodeClient {
             )
         }
 
-        let wsTask = URLSession.shared.webSocketTask(with: wsURL)
-        wsTask.resume()
-        defer { wsTask.cancel(with: .goingAway, reason: nil) }
-
-        // 1. Join target host room
-        let joinFrame: [String: Any] = [
-            "type": "client_join",
-            "hostId": targetHostId,
-            "clientId": clientId
-        ]
-        guard let joinData = try? JSONSerialization.data(withJSONObject: joinFrame),
-              let joinText = String(data: joinData, encoding: .utf8) else {
-            return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "构造握手帧失败")
-        }
-
-        do {
-            try await wsTask.send(.string(joinText))
-        } catch {
-            return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "连接中继失败：\(error.localizedDescription)")
-        }
-
         // 2. Seal encrypted RPC request (compatible with both daemon `id` and Mac `reqId`)
         var reqPayload: [String: Any] = [
             "kind": "http_req",
@@ -155,6 +135,80 @@ public enum PipiRemoteNodeClient {
             return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "加密请求失败")
         }
 
+        func result(_ inner: [String: Any], _ opened: Data) -> PipiRemoteNodeRPCResult {
+            let status = (inner["status"] as? Int) ?? 200
+            let bodyDict = (inner["body"] as? [String: Any]) ?? inner
+            let bodyBytes = (try? JSONSerialization.data(withJSONObject: bodyDict)) ?? opened
+            let rawPretty: String
+            if let d = try? JSONSerialization.data(withJSONObject: bodyDict, options: [.prettyPrinted, .sortedKeys]),
+               let s = String(data: d, encoding: .utf8) {
+                rawPretty = s
+            } else {
+                rawPretty = String(data: opened, encoding: .utf8) ?? ""
+            }
+            let errMsg = (bodyDict["error"] as? String)
+            return PipiRemoteNodeRPCResult(
+                ok: status >= 200 && status < 300 && errMsg == nil,
+                status: status,
+                bodyData: bodyBytes,
+                rawText: rawPretty,
+                errorMessage: errMsg
+            )
+        }
+
+        if path.hasPrefix("/api/work/") {
+            for address in direct {
+                guard let probe = URL(string: address + "/identity"), let url = URL(string: address + "/work"),
+                      let (identityData, _) = try? await URLSession.shared.data(for: URLRequest(url: probe, timeoutInterval: 0.8)),
+                      String(data: identityData, encoding: .utf8) == targetHostId else { continue }
+                var request = URLRequest(url: url, timeoutInterval: timeoutSeconds)
+                request.httpMethod = "POST"
+                request.httpBody = envData
+                do {
+                    let (data, _) = try await URLSession.shared.data(for: request)
+                    let reply = try JSONDecoder().decode(PipiE2EEEnvelope.self, from: data)
+                    let opened = try PipiE2EECrypto.openEnvelope(sessionKey: sessionKey, envelope: reply)
+                    if let inner = try JSONSerialization.jsonObject(with: opened) as? [String: Any],
+                       inner["reqId"] as? String == reqId {
+                        return result(inner, opened)
+                    }
+                } catch {
+                    if !["/api/work/overview", "/api/work/task"].contains(path) {
+                        return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "request_unconfirmed")
+                    }
+                }
+            }
+        }
+
+        let wsTask = URLSession.shared.webSocketTask(with: wsURL)
+        wsTask.resume()
+        let deadline = Date().addingTimeInterval(max(3, timeoutSeconds))
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(max(3, timeoutSeconds)))
+            wsTask.cancel(with: .goingAway, reason: nil)
+        }
+        defer {
+            timeout.cancel()
+            wsTask.cancel(with: .goingAway, reason: nil)
+        }
+
+        // 1. Join target host room
+        let joinFrame: [String: Any] = [
+            "type": "client_join",
+            "hostId": targetHostId,
+            "clientId": clientId
+        ]
+        guard let joinData = try? JSONSerialization.data(withJSONObject: joinFrame),
+              let joinText = String(data: joinData, encoding: .utf8) else {
+            return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "构造握手帧失败")
+        }
+
+        do {
+            try await wsTask.send(.string(joinText))
+        } catch {
+            return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "连接中继失败：\(error.localizedDescription)")
+        }
+
         do {
             try await wsTask.send(.string(envText))
         } catch {
@@ -162,34 +216,13 @@ public enum PipiRemoteNodeClient {
         }
 
         // 3. Await matching encrypted response with bounded timeout
-        let deadline = Date().addingTimeInterval(max(3, timeoutSeconds))
         while Date() < deadline {
-            let remaining = max(0.5, deadline.timeIntervalSinceNow)
-            let frameResult: Result<URLSessionWebSocketTask.Message, Error>? = await withTaskGroup(of: Result<URLSessionWebSocketTask.Message, Error>?.self) { group in
-                group.addTask {
-                    do {
-                        return .success(try await wsTask.receive())
-                    } catch {
-                        return .failure(error)
-                    }
+            do {
+                let message = try await withTaskCancellationHandler {
+                    try await wsTask.receive()
+                } onCancel: {
+                    wsTask.cancel(with: .goingAway, reason: nil)
                 }
-                group.addTask {
-                    try? await Task.sleep(for: .seconds(remaining))
-                    return nil
-                }
-                let first = await group.next() ?? nil
-                group.cancelAll()
-                return first
-            }
-
-            guard let frameResult else {
-                return PipiRemoteNodeRPCResult(ok: false, status: 504, rawText: "", errorMessage: "等待远程节点响应超时（\(Int(timeoutSeconds))s）")
-            }
-
-            switch frameResult {
-            case .failure(let err):
-                return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "远程连接中断：\(err.localizedDescription)")
-            case .success(let message):
                 guard case .string(let text) = message,
                       let data = text.data(using: .utf8),
                       let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -203,7 +236,7 @@ public enum PipiRemoteNodeClient {
                     continue
                 }
                 if type == "error" {
-                    let msg = (json["message"] as? String) ?? (json["error"] as? String) ?? "中继返回错误"
+                    let msg = (json["message"] as? String) ?? (json["code"] as? String) ?? (json["error"] as? String) ?? "中继返回错误"
                     return PipiRemoteNodeRPCResult(ok: false, status: 502, rawText: "", errorMessage: msg)
                 }
                 if type == "envelope",
@@ -212,26 +245,12 @@ public enum PipiRemoteNodeClient {
                    let opened = try? PipiE2EECrypto.openEnvelope(sessionKey: sessionKey, envelope: env),
                    let inner = (try? JSONSerialization.jsonObject(with: opened)) as? [String: Any] {
                     let respId = (inner["reqId"] as? String) ?? (inner["id"] as? String)
-                    if let respId, respId != reqId { continue }
-                    let status = (inner["status"] as? Int) ?? 200
-                    let bodyDict = (inner["body"] as? [String: Any]) ?? inner
-                    let bodyBytes = (try? JSONSerialization.data(withJSONObject: bodyDict)) ?? opened
-                    let rawPretty: String
-                    if let d = try? JSONSerialization.data(withJSONObject: bodyDict, options: [.prettyPrinted, .sortedKeys]),
-                       let s = String(data: d, encoding: .utf8) {
-                        rawPretty = s
-                    } else {
-                        rawPretty = String(data: opened, encoding: .utf8) ?? ""
-                    }
-                    let errMsg = (bodyDict["error"] as? String)
-                    return PipiRemoteNodeRPCResult(
-                        ok: status >= 200 && status < 300 && errMsg == nil,
-                        status: status,
-                        bodyData: bodyBytes,
-                        rawText: rawPretty,
-                        errorMessage: errMsg
-                    )
+                    guard inner["kind"] as? String == "http_res", respId == reqId else { continue }
+                    return result(inner, opened)
                 }
+            } catch {
+                if Date() >= deadline { break }
+                return PipiRemoteNodeRPCResult(ok: false, status: 0, rawText: "", errorMessage: "远程连接中断：\(error.localizedDescription)")
             }
         }
 

@@ -539,7 +539,27 @@ public final class PipiAppStore {
     }
 
     public func hostDescriptor(for hostId: String) -> PipiHostDescriptor {
-        localHost
+        guard !hostId.isEmpty, hostId != localHost.id else { return localHost }
+        guard let device = accountClient.devices.first(where: { $0.hostId == hostId }) else {
+            return PipiHostDescriptor(
+                id: hostId,
+                name: hostId,
+                kind: .remote,
+                linkState: .offline,
+                capabilities: PipiHostCapabilities(osName: "Remote")
+            )
+        }
+        return PipiHostDescriptor(
+            id: device.hostId,
+            name: device.name,
+            kind: .remote,
+            linkState: device.isOnline ? .online : .offline,
+            capabilities: PipiHostCapabilities(
+                cliAgents: [],
+                hasFilesystem: true,
+                osName: device.platform
+            )
+        )
     }
 
     public var pendingApprovals: [PipiSessionApproval] {
@@ -557,7 +577,7 @@ public final class PipiAppStore {
     }
 
     public var totalNeedsYouCount: Int {
-        pendingApprovals.count + pendingDecisions.count + pendingDynamicBotProposals.count
+        pendingApprovals.count + pendingDecisions.count + pendingDynamicBotProposals.count + boardNeedsYouThreads.count
     }
 
     public func approval(id: String, in conversationId: String? = nil) -> PipiSessionApproval? {
@@ -9339,6 +9359,10 @@ public final class PipiAppStore {
                 }
                 let res = await self.macOmnipotentEngine.synthesizeVoiceClip(text: spokenText, voiceName: voiceName)
                 return res.artifacts.first
+            },
+            executeFleetCommand: { [weak self] command in
+                guard let self else { return "PiPiBot 服务未就绪。" }
+                return await command.execute(using: self.accountClient)
             }
         )
     }

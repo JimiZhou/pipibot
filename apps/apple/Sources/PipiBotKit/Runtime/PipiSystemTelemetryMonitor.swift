@@ -80,6 +80,7 @@ public struct PipiSystemTelemetrySnapshot: Sendable, Equatable {
 public final class PipiSystemTelemetryMonitor {
     public private(set) var snapshot: PipiSystemTelemetrySnapshot = .initial
     public private(set) var cpuHistory: [Double] = []
+    public private(set) var hasMemorySample = false
     public private(set) var lastInference: PipiInferenceLatencyMetrics? = nil
     public private(set) var isInferenceActive: Bool = false
 
@@ -92,7 +93,7 @@ public final class PipiSystemTelemetryMonitor {
     }
 
     private var activeTrackers: [String: ActiveInferenceTracker] = [:]
-    private var previousCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
+    private var previousCPUTicks: (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)?
     private var pollTask: Task<Void, Never>?
     private var activeFastPollConsumers: Int = 0
 
@@ -117,7 +118,7 @@ public final class PipiSystemTelemetryMonitor {
 
     public func ensureBackgroundPolling() {
         if pollTask == nil {
-            restartPollLoop(intervalSeconds: 6.0)
+            restartPollLoop(intervalSeconds: 6.0, firstDelay: cpuHistory.isEmpty ? 0.5 : nil)
         }
     }
 
@@ -126,13 +127,15 @@ public final class PipiSystemTelemetryMonitor {
         pollTask = nil
     }
 
-    private func restartPollLoop(intervalSeconds: Double) {
+    private func restartPollLoop(intervalSeconds: Double, firstDelay: Double? = nil) {
         pollTask?.cancel()
         pollTask = Task { @MainActor [weak self] in
+            var delay = firstDelay ?? intervalSeconds
             while !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(Int(intervalSeconds * 1000)))
+                try? await Task.sleep(for: .seconds(delay))
                 guard let self, !Task.isCancelled else { return }
                 self.sampleNow()
+                delay = intervalSeconds
             }
         }
     }
@@ -217,12 +220,15 @@ public final class PipiSystemTelemetryMonitor {
     public func sampleNow() {
         let totalGB = max(1.0, Double(ProcessInfo.processInfo.physicalMemory) / 1_073_741_824.0)
         #if os(macOS)
-        let cpuPct = sampleCPUUsagePercent()
-        let memUsedGB = sampleMemoryUsedGB(totalGB: totalGB)
-        let gpuInfo = sampleMetalVRAM(memoryUsedGB: memUsedGB, totalGB: totalGB)
+        let host = mach_host_self()
+        defer { mach_port_deallocate(mach_task_self_, host) }
+        let cpuPct = sampleCPUUsagePercent(host: host)
+        let memUsedGB = sampleMemoryUsedGB(host: host, totalGB: totalGB)
+        let gpuInfo = sampleMetalVRAM()
+        if memUsedGB != nil { hasMemorySample = true }
         snapshot = PipiSystemTelemetrySnapshot(
-            cpuUsagePercent: cpuPct,
-            memoryUsedGB: memUsedGB,
+            cpuUsagePercent: cpuPct ?? snapshot.cpuUsagePercent,
+            memoryUsedGB: memUsedGB ?? snapshot.memoryUsedGB,
             memoryTotalGB: totalGB,
             gpuName: gpuInfo.name,
             vramUsedGB: gpuInfo.usedGB,
@@ -231,6 +237,7 @@ public final class PipiSystemTelemetryMonitor {
             sampledAt: Date()
         )
         #else
+        let cpuPct: Double? = 0
         snapshot = PipiSystemTelemetrySnapshot(
             cpuUsagePercent: 0,
             memoryUsedGB: 0,
@@ -242,73 +249,56 @@ public final class PipiSystemTelemetryMonitor {
             sampledAt: Date()
         )
         #endif
-
-        cpuHistory.append(snapshot.cpuUsagePercent)
-        if cpuHistory.count > 16 {
-            cpuHistory.removeFirst(cpuHistory.count - 16)
+        if let cpuPct {
+            cpuHistory.append(cpuPct)
+            if cpuHistory.count > 16 {
+                cpuHistory.removeFirst(cpuHistory.count - 16)
+            }
         }
     }
 
     #if os(macOS)
-    private func sampleCPUUsagePercent() -> Double {
+    private func sampleCPUUsagePercent(host: host_t) -> Double? {
         var load = host_cpu_load_info()
         var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.stride / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &load) { ptr in
             ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, intPtr, &count)
+                host_statistics(host, HOST_CPU_LOAD_INFO, intPtr, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return snapshot.cpuUsagePercent }
-
-        let user = UInt64(load.cpu_ticks.0)
-        let system = UInt64(load.cpu_ticks.1)
-        let idle = UInt64(load.cpu_ticks.2)
-        let nice = UInt64(load.cpu_ticks.3)
-
+        guard result == KERN_SUCCESS else { return nil }
+        let (user, system, idle, nice) = load.cpu_ticks
         defer { previousCPUTicks = (user, system, idle, nice) }
-
-        guard let prev = previousCPUTicks else {
-            let total = Double(user + system + idle + nice)
-            guard total > 0 else { return 0 }
-            return min(100, max(0, (Double(user + system + nice) / total) * 100.0))
-        }
-
-        let dUser = user >= prev.user ? user - prev.user : 0
-        let dSys = system >= prev.system ? system - prev.system : 0
-        let dIdle = idle >= prev.idle ? idle - prev.idle : 0
-        let dNice = nice >= prev.nice ? nice - prev.nice : 0
-        let total = Double(dUser + dSys + dIdle + dNice)
-        guard total > 0 else { return snapshot.cpuUsagePercent }
-        return min(100, max(0, (Double(dUser + dSys + dNice) / total) * 100.0))
+        guard let prev = previousCPUTicks else { return nil }
+        let busy = Double(user &- prev.user) + Double(system &- prev.system) + Double(nice &- prev.nice)
+        let total = busy + Double(idle &- prev.idle)
+        return total > 0 ? busy / total * 100 : nil
     }
 
-    private func sampleMemoryUsedGB(totalGB: Double) -> Double {
+    private func sampleMemoryUsedGB(host: host_t, totalGB: Double) -> Double? {
         var vmStats = vm_statistics64()
         var count = mach_msg_type_number_t(MemoryLayout<vm_statistics64>.stride / MemoryLayout<integer_t>.stride)
         let result = withUnsafeMutablePointer(to: &vmStats) { ptr in
             ptr.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { intPtr in
-                host_statistics64(mach_host_self(), HOST_VM_INFO64, intPtr, &count)
+                host_statistics64(host, HOST_VM_INFO64, intPtr, &count)
             }
         }
-        guard result == KERN_SUCCESS else { return totalGB * 0.5 }
-        let pageSize = UInt64(max(4096, sysconf(_SC_PAGESIZE)))
-        let active = UInt64(vmStats.active_count) * pageSize
-        let wired = UInt64(vmStats.wire_count) * pageSize
-        let compressed = UInt64(vmStats.compressor_page_count) * pageSize
-        let usedBytes = active + wired + compressed
-        return min(totalGB, Double(usedBytes) / 1_073_741_824.0)
+        guard result == KERN_SUCCESS else { return nil }
+        // File-backed cache is reclaimable and excluded from memory in use.
+        let appPages = max(0, Int64(vmStats.internal_page_count) - Int64(vmStats.purgeable_count))
+        let usedPages = appPages + Int64(vmStats.wire_count) + Int64(vmStats.compressor_page_count)
+        let pageSize = sysconf(_SC_PAGESIZE)
+        guard pageSize > 0 else { return nil }
+        return min(totalGB, Double(usedPages) * Double(pageSize) / 1_073_741_824.0)
     }
 
-    private func sampleMetalVRAM(memoryUsedGB: Double, totalGB: Double) -> (name: String, usedGB: Double, budgetGB: Double, unified: Bool) {
+    private func sampleMetalVRAM() -> (name: String, usedGB: Double, budgetGB: Double, unified: Bool) {
         guard let device = MTLCreateSystemDefaultDevice() else {
-            return ("Apple GPU", memoryUsedGB, totalGB * 0.75, true)
+            return ("", 0, 0, true)
         }
         let budget = Double(device.recommendedMaxWorkingSetSize) / 1_073_741_824.0
         let metalAllocated = Double(device.currentAllocatedSize) / 1_073_741_824.0
-        let unified = device.hasUnifiedMemory
-        // On Apple Silicon unified memory, system active+wired RAM reflects the real shared GPU/VRAM footprint across local engines (Ollama/MLX/llama.cpp/PolyStrata).
-        let effectiveUsed = unified ? min(budget > 0 ? budget : totalGB, max(metalAllocated, memoryUsedGB)) : metalAllocated
-        return (device.name, effectiveUsed, budget > 0 ? budget : totalGB * 0.75, unified)
+        return (device.name, metalAllocated, budget, device.hasUnifiedMemory)
     }
     #endif
 }

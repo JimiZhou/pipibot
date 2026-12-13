@@ -48,7 +48,18 @@ export interface PipiSessionRecord {
   expiresAt: number;
 }
 
+export interface DeviceRuntime {
+  role: 'home' | 'worker' | 'lite' | 'edge';
+  version: string;
+  arch: string;
+  tools: string[];
+  tags: string[];
+  cores?: number;
+  memoryMB?: number;
+}
+
 export interface PipiDeviceRecord {
+  runtime?: DeviceRuntime;
   id: string;
   userId: string;
   name: string;
@@ -56,9 +67,38 @@ export interface PipiDeviceRecord {
   hostId: string;
   hostPubKey: string;
   capabilities: string[];
+  handoffHarnesses?: ManagedHandoffHarness[];
   workspacePath?: string;
   lastSeenAt: string;
   createdAt: string;
+}
+
+export interface ManagedNodePolicy {
+  revision: number;
+  models: Record<string, string>;
+  autoUpgrade: boolean;
+}
+
+export interface ManagedHandoffHarness {
+  id: string;
+  name: string;
+  supportedModes: string[];
+}
+
+export interface ManagedHandoffRecord {
+  id: string;
+  userId: string;
+  taskId: string;
+  sourceHostId: string;
+  sourceSessionId: string;
+  targetHostId: string;
+  agent: string;
+  status: 'queued' | 'running' | 'completed' | 'failed' | 'interrupted';
+  sessionId?: string;
+  error?: string;
+  envelope?: Record<string, unknown>;
+  createdAt: string;
+  updatedAt: string;
 }
 
 interface PersistedAuthState {
@@ -67,6 +107,8 @@ interface PersistedAuthState {
   oauthLinks: PipiOAuthLink[];
   sessions: PipiSessionRecord[];
   devices: PipiDeviceRecord[];
+  managedNodePolicies?: Record<string, ManagedNodePolicy>;
+  managedHandoffs?: ManagedHandoffRecord[];
 }
 
 interface PendingEmailOTP {
@@ -155,6 +197,8 @@ export class PipiAuthService {
   private oauthLinks: PipiOAuthLink[] = [];
   private sessions = new Map<string, PipiSessionRecord>();
   private devices = new Map<string, PipiDeviceRecord>();
+  private managedNodePolicies = new Map<string, ManagedNodePolicy>();
+  private managedHandoffs = new Map<string, ManagedHandoffRecord>();
 
   private readonly pendingOtps = new Map<string, PendingEmailOTP>();
   private readonly deviceFlowsByDeviceCode = new Map<string, PendingDeviceFlow>();
@@ -225,13 +269,15 @@ export class PipiAuthService {
       for (const d of parsed.devices ?? []) {
         if (d?.id) this.devices.set(d.id, d);
       }
+      this.managedNodePolicies = new Map(Object.entries(parsed.managedNodePolicies ?? {}));
+      this.managedHandoffs = new Map((parsed.managedHandoffs ?? []).map((handoff) => [handoff.id, handoff]));
     } catch {
       // Keep clean state if file is unreadable
     }
   }
 
-  private persist(): void {
-    if (this.inMemory) return;
+  private persist(): boolean {
+    if (this.inMemory) return true;
     try {
       mkdirSync(dirname(this.stateFilePath), { recursive: true });
       const payload: PersistedAuthState = {
@@ -240,6 +286,8 @@ export class PipiAuthService {
         oauthLinks: this.oauthLinks,
         sessions: [...this.sessions.values()].filter((s) => s.expiresAt > Date.now()),
         devices: [...this.devices.values()],
+        managedNodePolicies: Object.fromEntries(this.managedNodePolicies),
+        managedHandoffs: [...this.managedHandoffs.values()],
       };
       const tmp = `${this.stateFilePath}.tmp.${process.pid}`;
       writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8');
@@ -249,8 +297,9 @@ export class PipiAuthService {
         // Ignore on non-POSIX filesystems
       }
       renameSync(tmp, this.stateFilePath);
+      return true;
     } catch {
-      // Ignore transient disk errors
+      return false;
     }
   }
 
@@ -765,6 +814,45 @@ export class PipiAuthService {
 
   // MARK: - Unified Device Registry
 
+  getManagedNodePolicy(userId: string): ManagedNodePolicy {
+    return this.managedNodePolicies.get(userId) ?? { revision: 0, models: {}, autoUpgrade: true };
+  }
+
+  saveManagedNodePolicy(userId: string, settings: Omit<ManagedNodePolicy, 'revision'>): ManagedNodePolicy | null {
+    const previous = this.managedNodePolicies.get(userId);
+    const policy = { ...settings, revision: (previous?.revision ?? 0) + 1 };
+    this.managedNodePolicies.set(userId, policy);
+    if (this.persist()) return policy;
+    if (previous) this.managedNodePolicies.set(userId, previous);
+    else this.managedNodePolicies.delete(userId);
+    return null;
+  }
+
+  listManagedHandoffs(userId: string): ManagedHandoffRecord[] {
+    return [...this.managedHandoffs.values()]
+      .filter((handoff) => handoff.userId === userId)
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  enqueueManagedHandoff(input: Pick<ManagedHandoffRecord, 'id' | 'userId' | 'taskId' | 'sourceHostId' | 'sourceSessionId' | 'targetHostId' | 'agent' | 'envelope'>): ManagedHandoffRecord | null {
+    const existing = this.managedHandoffs.get(input.id);
+    if (existing) return existing.userId === input.userId && existing.sourceHostId === input.sourceHostId ? existing : null;
+    const now = new Date().toISOString();
+    const handoff: ManagedHandoffRecord = { ...input, status: 'queued', createdAt: now, updatedAt: now };
+    this.managedHandoffs.set(handoff.id, handoff);
+    if (this.persist()) return handoff;
+    this.managedHandoffs.delete(handoff.id);
+    return null;
+  }
+
+  reportManagedHandoff(userId: string, hostId: string, id: string, result: Pick<ManagedHandoffRecord, 'status' | 'sessionId' | 'error'>): void {
+    const prev = this.managedHandoffs.get(id);
+    if (!prev || prev.userId !== userId || prev.targetHostId !== hostId ||
+        (prev.status !== 'queued' && prev.status !== 'running') || prev.status === result.status) return;
+    this.managedHandoffs.set(id, { ...prev, ...result, envelope: undefined, updatedAt: new Date().toISOString() });
+    if (!this.persist()) this.managedHandoffs.set(id, prev);
+  }
+
   registerDevice(
     userId: string,
     input: {
@@ -772,7 +860,9 @@ export class PipiAuthService {
       platform: DevicePlatformKind;
       hostId: string;
       hostPubKey: string;
+      runtime?: DeviceRuntime;
       capabilities?: string[];
+      handoffHarnesses?: ManagedHandoffHarness[];
       workspacePath?: string;
     },
   ): PipiDeviceRecord {
@@ -784,7 +874,9 @@ export class PipiAuthService {
       existing.name = input.name.trim() || existing.name;
       existing.platform = input.platform;
       existing.hostPubKey = input.hostPubKey || existing.hostPubKey;
+      existing.runtime = input.runtime ?? existing.runtime;
       existing.capabilities = input.capabilities ?? existing.capabilities;
+      existing.handoffHarnesses = input.handoffHarnesses ?? existing.handoffHarnesses;
       existing.workspacePath = input.workspacePath ?? existing.workspacePath;
       existing.lastSeenAt = now;
       this.persist();
@@ -797,7 +889,9 @@ export class PipiAuthService {
       platform: input.platform,
       hostId: input.hostId,
       hostPubKey: input.hostPubKey,
+      runtime: input.runtime,
       capabilities: input.capabilities ?? [],
+      handoffHarnesses: input.handoffHarnesses,
       workspacePath: input.workspacePath,
       lastSeenAt: now,
       createdAt: now,

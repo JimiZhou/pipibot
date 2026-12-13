@@ -236,7 +236,7 @@ struct PipiRemoteAndOmnipotentTests {
 
     @Test("System telemetry monitor computes TTFT, output latency, throughput, and live hardware snapshot")
     @MainActor
-    func testTelemetryMonitorLatencyAndSampling() {
+    func testTelemetryMonitorLatencyAndSampling() async throws {
         let t0 = Date(timeIntervalSince1970: 1000.0)
         let tFirst = Date(timeIntervalSince1970: 1000.32)
         let tEnd = Date(timeIntervalSince1970: 1002.32)
@@ -255,8 +255,19 @@ struct PipiRemoteAndOmnipotentTests {
         #expect(metrics.tokensPerSecond == 50.0)
 
         let monitor = PipiSystemTelemetryMonitor()
+        #if os(macOS)
+        #expect(monitor.cpuHistory.isEmpty)
+        #expect(monitor.hasMemorySample)
+        monitor.ensureBackgroundPolling()
+        defer { monitor.stopPolling() }
+        for _ in 0..<40 where monitor.cpuHistory.isEmpty {
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        #else
         monitor.sampleNow()
+        #endif
         #expect(monitor.snapshot.memoryTotalGB >= 1.0)
+        #expect(monitor.snapshot.memoryUsedGB <= monitor.snapshot.memoryTotalGB)
         #expect(monitor.snapshot.cpuUsagePercent >= 0.0 && monitor.snapshot.cpuUsagePercent <= 100.0)
         #expect(!monitor.cpuHistory.isEmpty)
     }

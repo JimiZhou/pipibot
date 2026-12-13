@@ -6,10 +6,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 APPLE_DIR="$REPO_ROOT/apps/apple"
-DIST_DIR="$REPO_ROOT/dist"
+DIST_DIR="${PIPIBOT_DIST_DIR:-$REPO_ROOT/dist}"
 BUILD_CONFIG="${PIPIBOT_IOS_BUILD_CONFIG:-Release}"
 DERIVED_DIR="${PIPIBOT_IOS_DEVICE_DERIVED_DATA:-$APPLE_DIR/.build/ios-device-derived}"
-VERSION="0.14.0"
+VERSION="${PIPIBOT_VERSION:-0.14.0}"
 IPA_PATH="$DIST_DIR/PiPiBot-${VERSION}-iOS-unsigned.ipa"
 STAGE_DIR="$DIST_DIR/.ipa-stage"
 APP_BUNDLE="$STAGE_DIR/Payload/PipiBotIOS.app"
@@ -133,6 +133,8 @@ cat > "$APP_BUNDLE/Info.plist" <<'PLIST'
   <dict/>
   <key>NSSupportsLiveActivities</key>
   <true/>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>连接你的 PiPiBot 设备，直接传输任务和执行结果。</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsArbitraryLoads</key>

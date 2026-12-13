@@ -21,7 +21,7 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PipiAuthService, type AuthServiceOptions, type DevicePlatformKind, type OAuthProviderKind } from './auth.ts';
+import { PipiAuthService, type AuthServiceOptions, type DevicePlatformKind, type ManagedHandoffHarness, type ManagedHandoffRecord, type ManagedNodePolicy, type OAuthProviderKind } from './auth.ts';
 import { PIPIBOT_EDGE_CLI_VERSION, renderAdaptiveInstallScript, renderPosixEdgeAgent, renderPythonLiteAgent } from './edge-bundle.ts';
 import { renderBrandDownloadHTML, renderBrandFeaturesHTML, renderBrandLandingHTML } from './landing-page.ts';
 import { renderLoginAndDevicesHTML } from './login-page.ts';
@@ -35,6 +35,47 @@ const STATIC_ASSET_MIME: Record<string, string> = {
   webp: 'image/webp',
   jpg: 'image/jpeg',
 };
+const MANAGED_MODEL_HARNESSES = ['codex', 'agy', 'claude-code', 'pi', 'omp', 'opencode'];
+
+function parseManagedNodeSettings(body: Record<string, unknown> | null): Omit<ManagedNodePolicy, 'revision'> | null {
+  if (!body || typeof body.autoUpgrade !== 'boolean' ||
+      !body.models || typeof body.models !== 'object' || Array.isArray(body.models)) return null;
+  const models: Record<string, string> = {};
+  for (const [harness, value] of Object.entries(body.models)) {
+    if (!MANAGED_MODEL_HARNESSES.includes(harness) || typeof value !== 'string') return null;
+    const model = value.trim();
+    if (!/^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,159}$/.test(model)) return null;
+    models[harness] = model;
+  }
+  return { models, autoUpgrade: body.autoUpgrade };
+}
+
+function parseHandoffHarnesses(input: unknown): ManagedHandoffHarness[] | undefined {
+  if (!Array.isArray(input)) return undefined;
+  return input.slice(0, 16).flatMap((harness) => {
+    if (!harness || typeof harness.id !== 'string' || !/^[a-z0-9_-]{1,48}$/.test(harness.id) || harness.id === 'ollama' ||
+        typeof harness.name !== 'string' || !Array.isArray(harness.supportedModes)) return [];
+    return [{
+      id: harness.id,
+      name: harness.name.slice(0, 80),
+      supportedModes: harness.supportedModes.filter((mode: unknown) => mode === 'cli' || mode === 'acp' || mode === 'tui'),
+    }];
+  });
+}
+
+function parseQueuedHandoff(userId: string, body: Record<string, unknown> | null) {
+  if (!body) return null;
+  const { id, taskId, sourceHostId, sourceSessionId, targetHostId, agent, envelope } = body;
+  if (typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id) ||
+      typeof taskId !== 'string' || !/^[a-f0-9-]{36}$/.test(taskId) ||
+      typeof sourceHostId !== 'string' || typeof sourceSessionId !== 'string' || !/^agt_[a-f0-9-]{8,36}$/.test(sourceSessionId) ||
+      typeof targetHostId !== 'string' || sourceHostId === targetHostId || typeof agent !== 'string' ||
+      !envelope || typeof envelope !== 'object') return null;
+  const frame = envelope as Record<string, unknown>;
+  if (frame.hostId !== targetHostId || frame.clientId !== 'handoff_' + id || frame.sid !== id || frame.seq !== 1 || frame.dir !== 'c2h' ||
+      typeof frame.nonce !== 'string' || typeof frame.ct !== 'string' || typeof frame.clientPubKey !== 'string') return null;
+  return { id, taskId, sourceHostId, sourceSessionId, targetHostId, agent, envelope: frame, userId };
+}
 
 export interface RelayServerOptions {
   host?: string;
@@ -62,6 +103,8 @@ interface ConnMeta {
   role?: 'host' | 'client';
   hostId?: string;
   clientId?: string;
+  direct?: string[];
+  managedNode?: { userId: string; version: string; appliedRevision?: number; autoUpgradeEnabled?: boolean };
   windowStartMs: number;
   windowMsgCount: number;
   lastSeenAt: number;
@@ -77,6 +120,7 @@ interface EdgeTask {
 }
 
 interface EdgeNodeState {
+  version?: string;
   hostId: string;
   userId: string;
   hostName: string;
@@ -123,6 +167,19 @@ export class PipiE2EERelayServer {
 
   getAuthService(): PipiAuthService {
     return this.auth;
+  }
+
+  private deviceDirectory(userId: string) {
+    return this.auth.listDevices(userId, this.getOnlineHostIds()).map((device) => {
+      const edge = this.edgeNodes.get(device.hostId);
+      if (device.hostPubKey === 'edge-https' && edge?.userId === userId) {
+        return { ...device, runtime: { role: edge.mode, version: edge.version, arch: edge.arch,
+          memoryMB: edge.memMB, tags: [], tools: ['system.info', 'disk.usage', 'uptime'] } };
+      }
+      const socket = this.rooms.get(device.hostId)?.hostSocket;
+      const connection = socket && this.conns.get(socket.id);
+      return connection?.managedNode?.userId === userId ? { ...device, direct: connection.direct } : device;
+    });
   }
 
   private getOnlineHostIds(): Set<string> {
@@ -288,9 +345,9 @@ export class PipiE2EERelayServer {
     });
   }
 
-  private async readJsonBody(req: IncomingMessage): Promise<Record<string, unknown>> {
+  private async readJsonBody(req: IncomingMessage, maxBytes?: number): Promise<Record<string, unknown>> {
     try {
-      const text = await this.readBodyText(req);
+      const text = await this.readBodyText(req, maxBytes);
       if (!text.trim()) return {};
       return JSON.parse(text) as Record<string, unknown>;
     } catch {
@@ -436,8 +493,17 @@ export class PipiE2EERelayServer {
         this.sendJson(res, 401, { ok: false, error: 'unauthenticated' });
         return;
       }
-      const devices = this.auth.listDevices(user.id, this.getOnlineHostIds());
-      this.sendJson(res, 200, { ok: true, user, devices, accessToken: token });
+      const devices = this.deviceDirectory(user.id);
+      const managedNodes = Object.fromEntries(devices.flatMap(({ hostId }) => {
+        const socket = this.rooms.get(hostId)?.hostSocket;
+        const node = socket?.readyState === 'open' ? this.conns.get(socket.id)?.managedNode : undefined;
+        if (node?.userId !== user.id) return [];
+        const { version, appliedRevision, autoUpgradeEnabled } = node;
+        return [[hostId, { version, appliedRevision, autoUpgradeEnabled }]];
+      }));
+      this.sendJson(res, 200, { ok: true, user, devices, accessToken: token, managedNodes, managedNodePolicy: this.auth.getManagedNodePolicy(user.id) }, {
+        'Cache-Control': 'no-store',
+      });
       return;
     }
 
@@ -482,7 +548,63 @@ export class PipiE2EERelayServer {
         this.sendJson(res, 401, { ok: false, error: 'unauthenticated' });
         return;
       }
-      this.sendJson(res, 200, { ok: true, devices: this.auth.listDevices(user.id, this.getOnlineHostIds()) });
+      this.sendJson(res, 200, { ok: true, devices: this.deviceDirectory(user.id) });
+      return;
+    }
+
+    if (path === '/api/devices/policy' && method === 'PUT') {
+      const user = this.auth.authenticateToken(this.extractSessionToken(req));
+      if (!user) {
+        this.sendJson(res, 401, { ok: false, error: 'unauthenticated' });
+        return;
+      }
+      const settings = parseManagedNodeSettings(await this.readJsonBody(req));
+      if (!settings) {
+        this.sendJson(res, 400, { ok: false, error: 'invalid_managed_node_policy' });
+        return;
+      }
+      const policy = this.auth.saveManagedNodePolicy(user.id, settings);
+      if (!policy) {
+        this.sendJson(res, 503, { ok: false, error: 'managed_node_policy_save_failed' });
+        return;
+      }
+      const frame = JSON.stringify({ type: 'managed_node_policy', policy });
+      for (const meta of this.conns.values()) {
+        if (meta.role === 'host' && meta.managedNode?.userId === user.id) meta.ws.sendText(frame);
+      }
+      this.sendJson(res, 200, { ok: true, policy });
+      return;
+    }
+
+    if (path === '/api/devices/handoffs' && (method === 'GET' || method === 'POST')) {
+      const user = this.auth.authenticateToken(this.extractSessionToken(req));
+      if (!user) {
+        this.sendJson(res, 401, { ok: false, error: 'unauthenticated' });
+        return;
+      }
+      if (method === 'GET') {
+        const handoffs = this.auth.listManagedHandoffs(user.id).slice(0, 50)
+          .map(({ envelope, userId, ...status }) => status);
+        this.sendJson(res, 200, { ok: true, handoffs }, { 'Cache-Control': 'no-store' });
+        return;
+      }
+      const input = parseQueuedHandoff(user.id, await this.readJsonBody(req, 192 * 1024));
+      const devices = this.deviceDirectory(user.id);
+      if (!input || !devices.some((d) => d.hostId === input.sourceHostId && d.handoffHarnesses) ||
+          !devices.some((d) => d.hostId === input.targetHostId && d.handoffHarnesses?.some((h) => h.id === input.agent))) {
+        this.sendJson(res, 400, { ok: false, error: 'invalid_handoff' });
+        return;
+      }
+      const handoff = this.auth.enqueueManagedHandoff(input);
+      if (!handoff) {
+        this.sendJson(res, 503, { ok: false, error: 'handoff_save_failed' });
+        return;
+      }
+      const socket = this.rooms.get(handoff.targetHostId)?.hostSocket;
+      if (socket && this.conns.get(socket.id)?.managedNode?.userId === user.id) {
+        this.deliverManagedHandoff(socket, handoff);
+      }
+      this.sendJson(res, 202, { ok: true, id: handoff.id });
       return;
     }
 
@@ -532,6 +654,7 @@ export class PipiE2EERelayServer {
         return;
       }
       edge.lastSeenAt = Date.now();
+      if (typeof body.cliVersion === 'string') edge.version = body.cliVersion.slice(0, 32);
       if (typeof body.hostName === 'string' && body.hostName) edge.hostName = body.hostName;
       if (typeof body.arch === 'string' && body.arch) edge.arch = body.arch;
       if (typeof body.memMB === 'number') edge.memMB = body.memMB;
@@ -631,6 +754,7 @@ export class PipiE2EERelayServer {
       this.sendJson(res, 200, {
         hostName: edge.hostName,
         platform: `linux (${edge.arch} · ${edge.mode})`,
+        version: edge.version,
         arch: edge.arch,
         memMB: edge.memMB,
         uptimeSeconds: edge.uptimeSeconds,
@@ -715,6 +839,8 @@ export class PipiE2EERelayServer {
       const cliVersion = versionMatch?.[1] || PIPIBOT_EDGE_CLI_VERSION;
       this.sendJson(res, 200, {
         version: cliVersion,
+        protocol: 1,
+        features: ['fleet-tasks', 'direct-rpc', 'artifact-chunks', 'edge-bridge'],
         updatedAt: new Date().toISOString(),
         artifacts: {
           node: nodeSrc
@@ -878,6 +1004,12 @@ export class PipiE2EERelayServer {
     res.end(JSON.stringify({ error: 'not_found' }));
   }
 
+  private deliverManagedHandoff(socket: MinimalWebSocket, handoff: ManagedHandoffRecord): void {
+    if (handoff.status !== 'queued' || !handoff.envelope) return;
+    const { id, taskId, envelope } = handoff;
+    socket.sendText(JSON.stringify({ type: 'managed_handoff', id, taskId, envelope }));
+  }
+
   private handleWsMessage(meta: ConnMeta, rawText: string): void {
     const now = Date.now();
     meta.lastSeenAt = now;
@@ -908,6 +1040,28 @@ export class PipiE2EERelayServer {
       return;
     }
 
+    if (type === 'managed_node_policy_applied' && meta.role === 'host' && meta.managedNode) {
+      if (msg.revision === this.auth.getManagedNodePolicy(meta.managedNode.userId).revision &&
+          typeof msg.autoUpgradeEnabled === 'boolean') {
+        meta.managedNode.appliedRevision = msg.revision as number;
+        meta.managedNode.autoUpgradeEnabled = msg.autoUpgradeEnabled;
+      }
+      return;
+    }
+
+    if (type === 'managed_handoff_status' && meta.role === 'host' && meta.hostId && meta.managedNode) {
+      const { id, status, error } = msg;
+      if (typeof id === 'string' && /^[a-f0-9-]{36}$/.test(id) &&
+          (status === 'running' || status === 'completed' || status === 'failed' || status === 'interrupted')) {
+        this.auth.reportManagedHandoff(meta.managedNode.userId, meta.hostId, id, {
+          status,
+          sessionId: msg.sessionId === 'agt_' + id ? msg.sessionId as string : undefined,
+          error: typeof error === 'string' ? error.slice(0, 80) : undefined,
+        });
+      }
+      return;
+    }
+
     if (type === 'host_register') {
       const hostId = String(msg.hostId ?? '').trim();
       const inviteKey = String(msg.inviteKey ?? '').trim();
@@ -933,6 +1087,7 @@ export class PipiE2EERelayServer {
       room.lastActiveAt = now;
       meta.role = 'host';
       meta.hostId = hostId;
+      meta.managedNode = undefined;
 
       // Optional unified-account auto-registration when host supplies an accessToken
       const accessToken = typeof msg.accessToken === 'string' ? msg.accessToken : undefined;
@@ -943,14 +1098,29 @@ export class PipiE2EERelayServer {
             const rawPlat = String(msg.platform ?? 'macos').toLowerCase();
             const platform: DevicePlatformKind =
               rawPlat === 'linux' || rawPlat === 'windows' || rawPlat === 'ios' || rawPlat === 'web' ? rawPlat : 'macos';
+            const runtime = msg.runtime as Record<string, unknown> | undefined;
+            const labels = (list: unknown) => Array.isArray(list)
+              ? list.filter((v) => typeof v === 'string' && /^[a-zA-Z0-9_.-]{1,64}$/.test(v)).slice(0, 100) : [];
+            meta.direct = Array.isArray(msg.direct) ? msg.direct.filter((v) =>
+              typeof v === 'string' && /^http:\/\/(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|100\.(?:6[4-9]|[789]\d|1[01]\d|12[0-7])\.|127\.)[0-9.]+:\d{1,5}$/.test(v)).slice(0, 6) : [];
             this.auth.registerDevice(user.id, {
+              runtime: runtime ? {
+                role: runtime.role === 'home' ? 'home' : 'worker',
+                arch: String(runtime.arch).slice(0, 32), version: String(msg.managedNodeVersion).slice(0, 32),
+                tags: labels(runtime.tags), tools: labels(runtime.tools),
+                cores: Number(runtime.cores), memoryMB: Number(runtime.memoryMB),
+              } : undefined,
               name: String(msg.deviceName ?? hostId),
               platform,
               hostId,
               hostPubKey: msg.hostPubKey,
               capabilities: Array.isArray(msg.capabilities) ? msg.capabilities.map(String) : [],
+              handoffHarnesses: parseHandoffHarnesses(msg.handoffHarnesses),
               workspacePath: typeof msg.workspacePath === 'string' ? msg.workspacePath : undefined,
             });
+            if (typeof msg.managedNodeVersion === 'string' && /^\d+\.\d+\.\d+$/.test(msg.managedNodeVersion)) {
+              meta.managedNode = { userId: user.id, version: msg.managedNodeVersion };
+            }
           } else {
             this.auth.touchDeviceByHostId(user.id, hostId);
           }
@@ -958,6 +1128,13 @@ export class PipiE2EERelayServer {
       }
 
       meta.ws.sendText(JSON.stringify({ type: 'registered', hostId, clientsOnline: room.clients.size }));
+      if (meta.managedNode) {
+        const policy = this.auth.getManagedNodePolicy(meta.managedNode.userId);
+        meta.ws.sendText(JSON.stringify({ type: 'managed_node_policy', policy }));
+        for (const handoff of this.auth.listManagedHandoffs(meta.managedNode.userId)) {
+          if (handoff.targetHostId === hostId) this.deliverManagedHandoff(meta.ws, handoff);
+        }
+      }
       for (const clientWs of room.clients.values()) {
         clientWs.sendText(JSON.stringify({ type: 'host_status', hostId, online: true }));
       }

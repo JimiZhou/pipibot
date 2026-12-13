@@ -3,7 +3,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-DIST_DIR="$REPO_ROOT/dist"
+DIST_DIR="${PIPIBOT_DIST_DIR:-$REPO_ROOT/dist}"
 APP_BUNDLE="$DIST_DIR/PiPiBot.app"
 
 if [[ "${PIPIBOT_SKIP_APP_BUILD:-0}" != "1" ]]; then
@@ -32,6 +32,25 @@ trap cleanup EXIT
 echo "==> Staging DMG contents for $DMG_NAME..."
 ditto "$APP_BUNDLE" "$STAGE_DIR/PiPiBot.app"
 ln -s /Applications "$STAGE_DIR/Applications"
+
+if [[ "${PIPIBOT_FLEET_ACCEPTANCE:-0}" == "1" ]]; then
+  cp "$SCRIPT_DIR/start-fleet-acceptance.command" "$STAGE_DIR/启动跨节点验收.command"
+  chmod +x "$STAGE_DIR/启动跨节点验收.command"
+  cat > "$STAGE_DIR/跨节点验收说明.txt" <<'EOF'
+PiPiBot 跨节点验收
+
+1. 双击「启动跨节点验收.command」。网页使用 fleet-acceptance@pipibot.test 登录，验证码显示在同一页。
+2. 在「我的设备 → CLI 节点策略」填入任意模型 ID，保存后刷新状态，检查两个节点均已同步。
+3. 打开 Web 工作台，切到「节点 Harness TUI」。选验收节点 A、Codex、CLI 模式，输入任务并启动。
+4. 在终端输入 offline 让 B 离线。回到任务，点「跨节点接力」，选节点 B 和 Antigravity (AGY)，勾选「带上 Git 已跟踪改动」，提交。
+5. A 本轮结束后，「接力记录」显示等待目标节点。可刷新网页，或在终端输入 restart 重启中继，再输入 online。
+6. 点击已完成的接力记录，检查 B 的输出里出现源任务、源输出以及 Git 文件里的 “Tracked change produced on the source node.”。
+
+默认使用同一台 Mac 上两套独立的临时工作区和测试 Harness。它们不会调用模型服务，也不会修改正式账号或仓库。终端输入 quit 退出并清理临时数据。
+
+如需使用本机已登录的真实 Codex 或 Antigravity CLI，可在终端为同一个 .command 文件加上 --real 后运行。真实 Harness 使用各自账号和额度。
+EOF
+fi
 
 if [[ -f "$REPO_ROOT/assets/icons/AppIcon.icns" ]]; then
   cp "$REPO_ROOT/assets/icons/AppIcon.icns" "$STAGE_DIR/.VolumeIcon.icns"

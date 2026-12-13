@@ -4,7 +4,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 APPLE_DIR="$REPO_ROOT/apps/apple"
-DIST_DIR="$REPO_ROOT/dist"
+DIST_DIR="${PIPIBOT_DIST_DIR:-$REPO_ROOT/dist}"
 APP_BUNDLE="$DIST_DIR/PipiBotIOS.app"
 BUILD_CONFIG="${PIPIBOT_IOS_BUILD_CONFIG:-Release}"
 DERIVED_DIR="${PIPIBOT_IOS_DERIVED_DATA:-$APPLE_DIR/.build/ios-derived}"
@@ -142,6 +142,8 @@ cat > "$APP_BUNDLE/Info.plist" <<'PLIST'
   <string>PiPiBot uses your microphone for on-device-first daily voice dictation and Muse hands-free voice chat.</string>
   <key>NSSpeechRecognitionUsageDescription</key>
   <string>PiPiBot uses Apple on-device Speech Recognition for private daily voice transcription.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>连接你的 PiPiBot 设备，直接传输任务和执行结果。</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>

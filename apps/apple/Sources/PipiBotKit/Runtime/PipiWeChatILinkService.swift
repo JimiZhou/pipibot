@@ -292,6 +292,7 @@ public struct PipiWeChatMessageBridge: Sendable {
         _ onProgress: @escaping @Sendable (String) async -> Void
     ) async -> (reply: PipiWeChatOutboundReply, resolvedConversationId: String?))?
     public let synthesizeVoiceReply: @Sendable (_ text: String, _ botId: String) async -> PipiDeliverableArtifact?
+    public let executeFleetCommand: (@Sendable (PipiWeChatFleetCommand) async -> String)?
 
     public init(
         availableBots: @escaping @Sendable () async -> [PipiWeChatBotInfo],
@@ -333,7 +334,8 @@ public struct PipiWeChatMessageBridge: Sendable {
             _ fromUserId: String,
             _ onProgress: @escaping @Sendable (String) async -> Void
         ) async -> (reply: PipiWeChatOutboundReply, resolvedConversationId: String?))? = nil,
-        synthesizeVoiceReply: @escaping @Sendable (_ text: String, _ botId: String) async -> PipiDeliverableArtifact? = { _, _ in nil }
+        synthesizeVoiceReply: @escaping @Sendable (_ text: String, _ botId: String) async -> PipiDeliverableArtifact? = { _, _ in nil },
+        executeFleetCommand: (@Sendable (PipiWeChatFleetCommand) async -> String)? = nil
     ) {
         self.availableBots = availableBots
         self.availableProjects = availableProjects
@@ -353,6 +355,7 @@ public struct PipiWeChatMessageBridge: Sendable {
         self.switchModeFromChat = switchModeFromChat
         self.executeTurnWithProgress = executeTurnWithProgress
         self.synthesizeVoiceReply = synthesizeVoiceReply
+        self.executeFleetCommand = executeFleetCommand
     }
 }
 
@@ -1256,6 +1259,17 @@ public final class PipiWeChatILinkManager {
         }
 
         guard !effectiveText.isEmpty else { return }
+
+        if !inbound.hasAttachments, !inbound.hasVoice, let command = PipiWeChatFleetCommand.parse(inbound.text) {
+            let reply: String
+            if inbound.fromUserId == creds.userId, let execute = bridge.executeFleetCommand {
+                reply = await execute(command)
+            } else {
+                reply = "请使用绑定此 PiPiBot 的微信账号进行节点调度。"
+            }
+            await sendTextMessage(toUserId: inbound.fromUserId, contextToken: inbound.contextToken, text: reply, creds: creds)
+            return
+        }
 
         let bots = await bridge.availableBots()
         let botCandidates = bots.map { PipiWeChatBotCandidate(id: $0.id, name: $0.name) }

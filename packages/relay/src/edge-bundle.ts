@@ -9,7 +9,7 @@
  *   - Tier 3 (`edge`): Ultra-Lite POSIX `sh` Edge Agent (<2MB RAM, OpenWrt/BusyBox/routers/IoT, curl/wget only)
  */
 
-export const PIPIBOT_EDGE_CLI_VERSION = '0.14.0';
+export const PIPIBOT_EDGE_CLI_VERSION = '0.15.1';
 
 export function renderAdaptiveInstallScript(origin: string): string {
   return `#!/bin/sh
@@ -94,7 +94,7 @@ echo "    系统: \${OS_NAME} (\${ARCH_NAME}) · 内存: \${RAM_MB}MB · Init: \
 # Adaptive Mode Selection (can override via PIPIBOT_MODE=node|lite|edge)
 SELECTED_MODE="\${FORCED_MODE}"
 if [ "\${SELECTED_MODE}" = "auto" ]; then
-  if [ "\${IS_64BIT}" -eq 1 ] && [ "\${NODE_MAJOR}" -ge 22 ] && { [ "\${RAM_MB}" -eq 0 ] || [ "\${RAM_MB}" -ge 512 ]; }; then
+  if [ "\${IS_64BIT}" -eq 1 ] && [ "\${NODE_MAJOR}" -ge 22 ] && node --experimental-strip-types -e "" >/dev/null 2>&1 && { [ "\${RAM_MB}" -eq 0 ] || [ "\${RAM_MB}" -ge 512 ]; }; then
     SELECTED_MODE="node"
   elif [ "\${HAS_PY3}" -eq 1 ] && { [ "\${RAM_MB}" -eq 0 ] || [ "\${RAM_MB}" -ge 64 ]; }; then
     SELECTED_MODE="lite"
@@ -117,11 +117,16 @@ fi
 
 if [ "\${SELECTED_MODE}" = "node" ]; then
   echo "==> 模式选择: [完整模式 Node.js]（支持 E2EE P-256 + Herdr 流式 PTY + 远端无头浏览器）"
+  if ! node --experimental-strip-types -e "" >/dev/null 2>&1; then
+    echo "请先安装支持 TypeScript 的 Node.js 22.6 或更高版本。" >&2
+    exit 1
+  fi
   TARGET_TS="\${INSTALL_DIR}/pipibot.ts"
   download_file "\${ORIGIN}/cli/pipibot.ts" "\${TARGET_TS}"
   cat > "\${BIN_PATH}" <<EOF
 #!/usr/bin/env sh
 export NODE_USE_ENV_PROXY=1
+export PIPIBOT_RELAY_ORIGIN="\${ORIGIN}"
 exec node --dns-result-order=ipv4first --experimental-strip-types --no-warnings "\${TARGET_TS}" "\\\$@"
 EOF
   chmod +x "\${BIN_PATH}"
@@ -226,7 +231,9 @@ def check_and_self_upgrade(force=False, quiet=False):
     art = (manifest.get("artifacts") or {}).get("lite") or {}
     remote_sha = str(art.get("sha256") or "")
     remote_ver = str(manifest.get("version") or VERSION)
-    if remote_sha and remote_sha == local_sha and not force:
+    if len(remote_sha) != 64:
+        return False
+    if remote_sha == local_sha and not force:
         if not quiet:
             print(f"✅ PiPiBot Lite 已是最新版本 (v{VERSION} · {local_sha[:8]})", flush=True)
         return False
@@ -242,6 +249,7 @@ def check_and_self_upgrade(force=False, quiet=False):
             return False
         if b"PiPiBot Lite Edge Agent" not in raw:
             return False
+        compile(raw, script_path, "exec")
         tmp_path = script_path + ".tmp"
         with open(tmp_path, "wb") as f:
             f.write(raw)
@@ -536,6 +544,10 @@ AUTH_FILE="\${STATE_DIR}/edge-auth.env"
 PID_FILE="\${STATE_DIR}/edge.pid"
 LOG_FILE="\${STATE_DIR}/edge.log"
 
+_edge_get() {
+  if command -v curl >/dev/null 2>&1; then curl -fsSL "\$1"; else wget -qO- "\$1"; fi
+}
+
 cmd_upgrade() {
   _self="\$0"
   _tmp="\${_self}.tmp"
@@ -543,6 +555,17 @@ cmd_upgrade() {
     curl -fsSL "\${ORIGIN}/cli/pipibot-edge.sh" -o "\${_tmp}" 2>/dev/null || { rm -f "\${_tmp}"; return 1; }
   else
     wget -qO "\${_tmp}" "\${ORIGIN}/cli/pipibot-edge.sh" 2>/dev/null || { rm -f "\${_tmp}"; return 1; }
+  fi
+  _manifest="\$(_edge_get "\${ORIGIN}/cli/version.json")" || { rm -f "\${_tmp}"; return 1; }
+  _expected="\$(printf '%s' "\${_manifest}" | sed -n 's/.*"edge":{[^}]*"sha256":"\\([a-f0-9]*\\)".*/\\1/p')"
+  if command -v sha256sum >/dev/null 2>&1; then
+    _actual="\$(sha256sum "\${_tmp}" | awk '{print \$1}')"
+  else
+    _actual="\$(shasum -a 256 "\${_tmp}" | awk '{print \$1}')"
+  fi
+  if [ -z "\${_expected}" ] || [ "\${_actual}" != "\${_expected}" ] || ! sh -n "\${_tmp}"; then
+    rm -f "\${_tmp}"
+    return 1
   fi
   if grep -q "PiPiBot Ultra-Lite POSIX Shell Edge Agent" "\${_tmp}" 2>/dev/null; then
     if cmp -s "\${_self}" "\${_tmp}" 2>/dev/null && [ "\${1:-}" != "--force" ]; then
@@ -653,10 +676,11 @@ cmd_up() {
   fi
   _arch="\$(uname -m 2>/dev/null || echo unknown)"
   echo "🚀 PiPiBot Edge 极简守护已上线：\${DEVICE_NAME} (\${_arch}) -> \${ORIGIN}"
-  _ticks=0
+  _last_check="\$(date +%s)"
   while true; do
-    _ticks="\$((_ticks + 1))"
-    if [ "\${AUTO_UPGRADE}" != "0" ] && [ "\$((_ticks % 10800))" -eq 0 ]; then
+    _now="\$(date +%s)"
+    if [ "\${AUTO_UPGRADE}" != "0" ] && [ "\$((_now - _last_check))" -ge 21600 ]; then
+      _last_check="\${_now}"
       if cmd_upgrade "" "quiet"; then
         echo "🔄 正在无缝重启至新版 PiPiBot Edge..."
         exec sh "\$0" up
@@ -666,8 +690,8 @@ cmd_up() {
     _tid="\$(json_get "\${_hb}" "id")"
     _cmd="\$(json_get "\${_hb}" "command")"
     if [ -n "\${_tid}" ] && [ -n "\${_cmd}" ]; then
-      _out="\$(sh -c "\${_cmd}" 2>&1 || true)"
-      _code=\$?
+      _code=0
+      _out="\$(sh -c "\${_cmd}" 2>&1)" || _code=\$?
       _esc="\$(json_escape "\$(printf '%s' "\${_out}" | head -c 16384)")"
       http_post "/api/edge/result" "{\\"hostId\\":\\"\${HOST_ID}\\",\\"taskId\\":\\"\${_tid}\\",\\"exitCode\\":\${_code},\\"stdout\\":\\"\${_esc}\\",\\"stderr\\":\\"\\"}" "\${ACCESS_TOKEN}" >/dev/null
     else
@@ -702,6 +726,8 @@ case "\${1:-status}" in
         cmd_down
         cmd_up -d
       fi
+    else
+      [ "\$?" -eq 2 ] || exit 1
     fi
     ;;
   version|--version|-v) echo "PiPiBot Edge CLI v\${VERSION} (mode=edge)" ;;

@@ -1,5 +1,6 @@
 import SwiftUI
 import PipiBotKit
+import PipiBotIOSUI
 #if os(macOS)
 import AppKit
 #endif
@@ -47,6 +48,7 @@ public struct PipiMissionBoardView: View {
         }
     }
 
+    @State private var showFleet = false
     @State private var selectedTab: MissionTab = .board
     @State private var selectedChannelFilter: String? = nil
     @State private var selectedBoardThreadId: String? = nil
@@ -135,6 +137,10 @@ public struct PipiMissionBoardView: View {
                 selectedTab = .needsYou
             }
         }
+        .sheet(isPresented: $showFleet) {
+            PipiIOSFleetView(account: store.accountClient, s: s)
+                .frame(minWidth: 560, idealWidth: 680, minHeight: 520, idealHeight: 680)
+        }
         .sheet(isPresented: $showNewTriggerSheet) {
             newEventTriggerSheet
         }
@@ -188,7 +194,7 @@ public struct PipiMissionBoardView: View {
     }
 
     private var activeTaskCount: Int {
-        store.activeGroupLanes.count + store.activeRuns.count + claimedBoardThreads.count
+        store.activeGroupLanes.count + store.activeRuns.count
     }
 
     private var pendingReviewCount: Int {
@@ -197,19 +203,134 @@ public struct PipiMissionBoardView: View {
             + store.blueprintEvolutionProposals.filter { $0.status == .pending }.count
     }
 
-    private var completedTaskCount: Int {
-        doneBoardThreads.count + store.runRecords.count + store.worktreeSessions.filter { $0.status == .merged }.count
+    private var mergedWorktrees: [PipiWorktreeReviewSession] {
+        let linked = Set(doneBoardThreads.compactMap(\.linkedWorktreeId))
+        return store.worktreeSessions.filter { $0.status == .merged && !linked.contains($0.id) }
     }
 
-    private var headerSubtitle: String {
-        let openCount = openBoardThreads.count
-        if activeTaskCount == 0 && pendingReviewCount == 0 && openCount == 0 {
-            return s.t("全部运行平稳 · 今日 $\(String(format: "%.2f", store.usageSummary.todayCostUSD))", "All clear · Today $\(String(format: "%.2f", store.usageSummary.todayCostUSD))")
+    private var completedTaskCount: Int {
+        doneBoardThreads.count + mergedWorktrees.count
+    }
+
+    private enum FocusAction {
+        case needsYouBoard(PipiBoardThread)
+        case needsYouInbox
+        case reviewWorktree(PipiWorktreeReviewSession)
+        case claimNext
+        case inspectActivity
+        case createTask
+
+        var iconName: String {
+            switch self {
+            case .needsYouBoard: return "bell.badge"
+            case .needsYouInbox: return "bell"
+            case .reviewWorktree: return "checkmark.shield"
+            case .claimNext: return "arrow.right.circle"
+            case .inspectActivity: return "waveform.path.ecg"
+            case .createTask: return "plus.circle"
+            }
         }
-        return s.t(
-            "\(openCount) 待认领 · \(activeTaskCount) 进行中 · \(pendingReviewCount) 待确认 · $\(String(format: "%.2f", store.usageSummary.todayCostUSD))",
-            "\(openCount) open · \(activeTaskCount) active · \(pendingReviewCount) review · $\(String(format: "%.2f", store.usageSummary.todayCostUSD))"
-        )
+    }
+
+    private var focusAction: FocusAction {
+        if let thread = needsYouBoardThreads.first {
+            return .needsYouBoard(thread)
+        }
+        if store.totalNeedsYouCount > 0 {
+            return .needsYouInbox
+        }
+        if let worktree = store.worktreeSessions.first(where: { $0.status == .readyForReview || $0.status == .changesRequested }) {
+            return .reviewWorktree(worktree)
+        }
+        if openBoardThreads.contains(where: { $0.status == .open }) {
+            return .claimNext
+        }
+        if activeTaskCount > 0 {
+            return .inspectActivity
+        }
+        return .createTask
+    }
+
+    private var focusTitle: String {
+        switch focusAction {
+        case .needsYouBoard(let thread):
+            return s.t("先处理「\(thread.title)」", "Resolve \(thread.title)")
+        case .needsYouInbox:
+            return s.t("先处理待确认事项", "Resolve pending decisions")
+        case .reviewWorktree(let worktree):
+            return s.t("先审查「\(worktree.taskTitle)」", "Review \(worktree.taskTitle)")
+        case .claimNext:
+            return s.t("继续推进下一项任务", "Continue with the next task")
+        case .inspectActivity:
+            return s.t("查看正在执行的任务", "Check active work")
+        case .createTask:
+            return s.t("把一个目标交给助手", "Hand a goal to your assistants")
+        }
+    }
+
+    private var focusDetail: String {
+        switch focusAction {
+        case .needsYouBoard:
+            return s.t("有一项任务在等待你的决定，确认后工作才能继续。", "A task is waiting for your decision before it can continue.")
+        case .needsYouInbox:
+            return s.t("助手正在等待你的审批或选择。", "An assistant is waiting for your approval or choice.")
+        case .reviewWorktree:
+            return s.t("代码代理已经准备好变更，先看证据再合并。", "A coding agent has prepared changes. Review the evidence before merging.")
+        case .claimNext:
+            return s.t("从最优先且没有阻塞项的任务开始。", "Start with the highest-priority task without blockers.")
+        case .inspectActivity:
+            return s.t("多个助手正在后台工作，打开活动流查看最新进展。", "Assistants are working in the background. Open Activity for the latest progress.")
+        case .createTask:
+            return s.t("创建任务后，助手可以在后台继续推进。", "Create a task so your assistants can keep moving in the background.")
+        }
+    }
+
+    private var focusButtonTitle: String {
+        switch focusAction {
+        case .needsYouBoard, .reviewWorktree:
+            return s.t("打开", "Open")
+        case .needsYouInbox:
+            return s.t("查看待确认", "View decisions")
+        case .claimNext:
+            return s.t("认领下一项", "Claim next")
+        case .inspectActivity:
+            return s.t("查看活动", "View activity")
+        case .createTask:
+            return s.t("新建任务", "New task")
+        }
+    }
+
+    private func performFocusAction() {
+        switch focusAction {
+        case .needsYouBoard(let thread):
+            selectedBoardThreadId = thread.id
+        case .needsYouInbox:
+            selectedTab = .needsYou
+        case .reviewWorktree(let worktree):
+            selectedWorktreeId = worktree.id
+            selectedTab = .diffReview
+        case .claimNext:
+            let result = store.claimNextBoardTask(actor: activePersonaBoardActor, channelSlug: selectedChannelFilter)
+            if result.ok, let thread = result.thread {
+                selectedBoardThreadId = thread.id
+                store.noticeBanner = s.t("已认领「\(thread.title)」", "Claimed \"\(thread.title)\"")
+            } else {
+                store.noticeBanner = s.t("当前没有可认领任务", "No eligible task")
+            }
+        case .inspectActivity:
+            if store.activeRuns.count == 1, let run = store.activeRuns.values.first {
+                onOpenConversation(run.conversationId)
+            } else {
+                selectedTab = .inspect
+            }
+        case .createTask:
+            newTaskChannel = selectedChannelFilter ?? "inbox"
+            newTaskTitle = ""
+            newTaskBody = ""
+            newTaskPriority = .normal
+            newTaskBlockedById = ""
+            showNewBoardTaskSheet = true
+        }
     }
 
     private var topHeaderBar: some View {
@@ -223,11 +344,8 @@ public struct PipiMissionBoardView: View {
 
             Spacer(minLength: PipiTokens.spacing12)
 
-            Text(headerSubtitle)
-                .font(PipiTokens.fontCaption)
-                .foregroundStyle(PipiTokens.textMuted)
-                .monospacedDigit()
-                .lineLimit(1)
+            PipiActionButton(s.t("跨设备任务", "Shared tasks"), systemImage: "desktopcomputer",
+                             tone: .secondary, density: .desktopCompact) { showFleet = true }
 
             PipiActionButton(
                 s.t("新任务", "New task"),
@@ -252,7 +370,7 @@ public struct PipiMissionBoardView: View {
         let base = tab.title(s)
         switch tab {
         case .needsYou:
-            let pending = store.totalNeedsYouCount + store.boardNeedsYouThreads.count
+            let pending = store.totalNeedsYouCount
             return pending > 0 ? "\(base) \(pending)" : base
         case .inspect:
             let leases = store.boardThreads.filter { $0.status == .claimed }.count
@@ -433,17 +551,18 @@ public struct PipiMissionBoardView: View {
     private var boardStage: some View {
         let pendingWorktrees = store.worktreeSessions.filter { $0.status == .readyForReview || $0.status == .changesRequested }
         let pendingProposals = store.blueprintEvolutionProposals.filter { $0.status == .pending }
-        let mergedWorktrees = store.worktreeSessions.filter { $0.status == .merged }
 
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
                 channelFilterBar
 
+                focusActionStrip
+
                 HStack(alignment: .top, spacing: PipiTokens.spacing16) {
                     // Column 1: Open & Blocked
                     missionColumn(
-                        title: s.t("待认领", "Open"),
-                        count: openBoardThreads.count,
+                        title: s.t("待开始", "To start"),
+                        count: openBoardThreads.count + claimedBoardThreads.count,
                         dotTint: PipiTokens.textSecondary
                     ) {
                         ForEach(openBoardThreads) { thread in
@@ -465,19 +584,6 @@ public struct PipiMissionBoardView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        if openBoardThreads.isEmpty {
-                            emptyColumnPlaceholder(
-                                text: s.t("当前频道暂无待认领任务", "No open tasks in this channel")
-                            )
-                        }
-                    }
-
-                    // Column 2: Claimed + Live Runs
-                    missionColumn(
-                        title: s.t("进行中", "In progress"),
-                        count: activeTaskCount,
-                        dotTint: PipiTokens.soulPrimary
-                    ) {
                         ForEach(claimedBoardThreads) { thread in
                             let holder = thread.claim?.actor.name ?? activePersonaBoardActor.name
                             let leaseNote = leaseRemainingText(thread.claim)
@@ -495,6 +601,19 @@ public struct PipiMissionBoardView: View {
                             }
                             .buttonStyle(.plain)
                         }
+                        if openBoardThreads.isEmpty && claimedBoardThreads.isEmpty {
+                            emptyColumnPlaceholder(
+                                text: s.t("当前频道暂无待认领任务", "No open tasks in this channel")
+                            )
+                        }
+                    }
+
+                    // Column 2: Live Runs
+                    missionColumn(
+                        title: s.t("进行中", "In progress"),
+                        count: activeTaskCount,
+                        dotTint: PipiTokens.soulPrimary
+                    ) {
                         ForEach(store.activeGroupLanes) { lane in
                             missionCard(
                                 title: lane.statusText.isEmpty ? lane.personaName : lane.statusText,
@@ -606,21 +725,6 @@ public struct PipiMissionBoardView: View {
                             }
                             .buttonStyle(.plain)
                         }
-                        ForEach(store.runRecords.prefix(5)) { rec in
-                            Button {
-                                onOpenConversation(rec.conversationId)
-                            } label: {
-                                missionCard(
-                                    title: rec.promptPreview.isEmpty ? rec.engineLabel : rec.promptPreview,
-                                    subtitle: formatDuration(rec.durationMs),
-                                    owner: rec.engineLabel,
-                                    badge: rec.status == .succeeded ? s.t("已完成", "Done") : s.t("需关注", "Issue"),
-                                    badgeTint: rec.status == .succeeded ? PipiTokens.stateSuccess : PipiTokens.stateError,
-                                    showChevron: true
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
                         ForEach(mergedWorktrees.prefix(3)) { wt in
                             missionCard(
                                 title: wt.taskTitle,
@@ -646,7 +750,54 @@ public struct PipiMissionBoardView: View {
         .background(PipiTokens.bgCanvas)
     }
 
+    private var focusActionStrip: some View {
+        HStack(spacing: PipiTokens.spacing12) {
+            Image(systemName: focusAction.iconName)
+                .font(PipiTokens.fontSubheadline)
+                .foregroundStyle(PipiTokens.textSecondary)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(focusTitle)
+                    .font(PipiTokens.fontSubheadline)
+                    .foregroundStyle(PipiTokens.textPrimary)
+                    .lineLimit(1)
+                Text(focusDetail)
+                    .font(PipiTokens.fontMicro)
+                    .foregroundStyle(PipiTokens.textMuted)
+                    .lineLimit(1)
+            }
+
+            Spacer(minLength: PipiTokens.spacing12)
+
+            PipiActionButton(
+                focusButtonTitle,
+                systemImage: focusAction.iconName,
+                tone: .secondary,
+                density: .desktopCompact,
+                action: performFocusAction
+            )
+        }
+        .padding(.horizontal, PipiTokens.spacing12)
+        .padding(.vertical, 10)
+        .background(PipiTokens.bgSurface.opacity(0.72), in: RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: PipiTokens.radiusMD, style: .continuous)
+                .strokeBorder(PipiTokens.borderSubtle, lineWidth: 1)
+        )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(s.t("下一步：\(focusTitle)。\(focusDetail)", "Next step: \(focusTitle). \(focusDetail)"))
+    }
+
     // MARK: - Tab 3: Live Inspect (Active Leases, Pending Follow-Ups & Event Stream)
+
+    private func runStatus(_ status: PipiRunRecord.Status) -> String {
+        switch status {
+        case .running: s.t("执行中", "Running")
+        case .succeeded: s.t("本轮结束", "Turn ended")
+        case .failed: s.t("运行失败", "Failed")
+        case .cancelled: s.t("已取消", "Cancelled")
+        }
+    }
 
     private var liveInspectStage: some View {
         let activeLeases = store.boardThreads.filter { $0.status == .claimed && $0.claim != nil }
@@ -657,6 +808,19 @@ public struct PipiMissionBoardView: View {
 
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: PipiTokens.spacing20) {
+                if !store.runRecords.isEmpty {
+                    Text(s.t("运行记录", "Run history")).font(PipiTokens.fontHeadline)
+                    ForEach(store.runRecords.prefix(20)) { record in
+                        Button { onOpenConversation(record.conversationId) } label: {
+                            HStack {
+                                Text(record.promptPreview).lineLimit(1)
+                                Spacer()
+                                Text(runStatus(record.status)).foregroundStyle(PipiTokens.textSecondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
                 HStack(spacing: PipiTokens.spacing12) {
                     Text(s.t("实时协作状态", "Live coordination"))
                         .font(PipiTokens.fontHeadline)

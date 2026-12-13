@@ -1157,6 +1157,7 @@ export async function initApp() {
         <strong style="font-size:16px;">${copy.connectedDevices(state.nodes.length)}</strong>
         <span class="pipi-pill is-ok mono">${state.liveDaemon ? `${rtt}ms` : copy.local}</span>
       </div>
+      <a class="pipi-btn pipi-btn-primary" href="https://pipibot.jimizhou.com/app?tab=dispatch">节点调度</a>
       ${state.nodes.map((node) => `
         <article class="pipi-list-card">
           <div class="pipi-list-card-head">

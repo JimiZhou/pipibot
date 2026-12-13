@@ -758,6 +758,27 @@ public struct PipiWorkspaceView: View {
                             .truncationMode(.tail)
                             .layoutPriority(-1)
 
+                        if let activeConversation = store.activeConversation {
+                            let host = store.hostDescriptor(for: activeConversation.hostId)
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(hostLinkColor(host.linkState))
+                                    .frame(width: 5.5, height: 5.5)
+                                Image(systemName: host.kind == .local ? "desktopcomputer" : "server.rack")
+                                    .font(.system(size: 10, weight: .medium))
+                                Text(host.displayName(lang))
+                                    .font(PipiTokens.fontMicro.weight(.medium))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(host.linkState == .offline ? PipiTokens.stateError : PipiTokens.textSecondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(PipiTokens.bgSurface, in: Capsule())
+                            .overlay(Capsule().stroke(PipiTokens.borderSubtle, lineWidth: 1))
+                            .help(host.statusBadgeText(lang))
+                            .accessibilityLabel(s.t("执行节点：\(host.statusBadgeText(lang))", "Execution node: \(host.statusBadgeText(lang))"))
+                        }
+
                         if store.isGeneratingReply, let startedAt = store.activeRunStartedAt {
                             HStack(spacing: 5) {
                                 PipiDotIndicator(vitality: .busy, color: activeAccent, size: 5)
@@ -1194,16 +1215,27 @@ public struct PipiWorkspaceView: View {
                 // 3 Calm Board-First Destinations (Device Nodes & Pairing live in Host popover / Settings)
                 let missionBadge = store.worktreeSessions.filter { $0.status == .readyForReview }.count
                     + store.blueprintEvolutionProposals.filter { $0.status == .pending }.count
-                    + store.totalNeedsYouCount
                 sidebarNavRow(
                     icon: "rectangle.3.group",
                     title: s.t("任务板", "Board"),
-                    isSelected: destination == .missionBoard || destination == .needsYou,
+                    isSelected: destination == .missionBoard,
                     badgeCount: missionBadge,
                     showPulseDot: !store.activeGroupLanes.isEmpty || !store.activeRuns.isEmpty
                 ) {
                     missionBoardFocusNeedsYou = false
                     destination = .missionBoard
+                }
+
+                if store.totalNeedsYouCount > 0 {
+                    sidebarNavRow(
+                        icon: "bell",
+                        title: s.needsYouInboxTitle,
+                        isSelected: destination == .needsYou,
+                        badgeCount: store.totalNeedsYouCount,
+                        showPulseDot: false
+                    ) {
+                        destination = .needsYou
+                    }
                 }
 
                 sidebarNavRow(

@@ -700,6 +700,7 @@ extension PipiAppStore {
             guard !prompt.isEmpty else { return "调用远程节点 Harness 需要提供 prompt。" }
             var reqBody: [String: Any] = [
                 "prompt": prompt,
+                "mode": "cli",
                 "waitMs": 20_000
             ]
             if let agent = args["agent"], !agent.isEmpty {

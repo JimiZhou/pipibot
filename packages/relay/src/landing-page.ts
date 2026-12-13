@@ -548,31 +548,6 @@ function renderBrandLayout(page: BrandPageId, title: string, description: string
       flex: 1;
     }
     .dl-card .btn { margin-top: 8px; }
-    .code-line {
-      margin-top: 8px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 10px 12px;
-      border-radius: 12px;
-      background: var(--bg-soft);
-      border: 1px solid var(--border);
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: 12px;
-      overflow-x: auto;
-    }
-    .copy-btn {
-      flex-shrink: 0;
-      border: 1px solid var(--border-strong);
-      background: var(--surface);
-      color: var(--text);
-      border-radius: 999px;
-      padding: 4px 11px;
-      font-size: 12px;
-      cursor: pointer;
-    }
-
     /* Footer */
     footer {
       border-top: 1px solid var(--border);
@@ -782,19 +757,6 @@ function renderBrandLayout(page: BrandPageId, title: string, description: string
         reveals.forEach(function (el) { el.classList.add('in'); });
       }
 
-      // 3. Copy button on /download
-      document.querySelectorAll('[data-copy]').forEach(function (btn) {
-        btn.addEventListener('click', function () {
-          var text = btn.getAttribute('data-copy') || '';
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(text).then(function () {
-              var old = btn.textContent;
-              btn.textContent = '已复制';
-              setTimeout(function () { btn.textContent = old; }, 1500);
-            });
-          }
-        });
-      });
     })();
   </script>
 </body>
@@ -948,7 +910,6 @@ export function renderBrandFeaturesHTML(): string {
 }
 
 export function renderBrandDownloadHTML(): string {
-  const linuxCmd = 'npm i -g @pipibot/daemon && pipibot-daemon start';
   const body = `
     <section class="page-head">
       <div class="container">
@@ -967,17 +928,14 @@ export function renderBrandDownloadHTML(): string {
 
         <article class="dl-card reveal" style="transition-delay: 80ms">
           <h2>手机端</h2>
-          <p>无需下载 App。用手机扫一扫电脑二维码，随时随地继续对话。</p>
-          <a class="btn btn-secondary" href="/pair">打开手机端</a>
+          <p>用手机或平板交代任务，查看进度，确认结果。</p>
+          <a class="btn btn-secondary" href="/app?tab=dispatch">打开我的任务</a>
         </article>
 
         <article class="dl-card reveal" style="transition-delay: 160ms">
-          <h2>Linux 主机</h2>
-          <p>适合放在服务器或闲置电脑上 24 小时运行。</p>
-          <div class="code-line">
-            <span>${linuxCmd}</span>
-            <button class="copy-btn" type="button" data-copy="${linuxCmd}">复制</button>
-          </div>
+          <h2>连接设备</h2>
+          <p>让常开的电脑、服务器或家里的 NAS 一起工作。</p>
+          <a class="btn btn-secondary" href="/login?setup=add">添加设备</a>
         </article>
       </div>
     </section>

@@ -4,13 +4,15 @@
  */
 
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { promisify } from 'node:util';
+import { execFile, execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { checkAndUpgradeCli } from '../../daemon/src/relay-agent-host.ts';
+import { FleetPeer, resolveWindowsAgent, PIPIBOT_CLI_VERSION, checkAndUpgradeCli, PipiCliAgentRelayHost } from '../../daemon/src/relay-agent-host.ts';
+import { PipiAuthService } from '../src/auth.ts';
 
 import {
   deriveSessionKey,
@@ -116,6 +118,8 @@ test('PipiE2EERelayServer serves universal 5-Tab PWA, relays opaque E2EE & WebRT
     assert.equal(downloadRes.status, 200);
     const downloadHtml = await downloadRes.text();
     assert.ok(downloadHtml.includes('macOS'));
+    assert.ok(downloadHtml.includes('/login?setup=add'));
+    assert.ok(downloadHtml.includes('/app?tab=dispatch'));
     assert.ok(downloadHtml.includes('https://github.com/JimiZhou/pipibot/releases'));
 
     // Verify real static PNG assets & path traversal protection
@@ -343,10 +347,13 @@ test('Dual-perspective WebUI renders Primary Control Node + Herdr Harness TUI + 
     const html = await res.text();
 
     // Primary Control Node default perspective + Herdr TUI tab
-    assert.ok(html.includes('主节点总控'));
-    assert.ok(html.includes('节点 Harness TUI'));
+    assert.ok(html.includes('data-root-tab="master" type="button">对话'));
+    assert.ok(html.includes('<details id="work-options">'));
+    assert.ok(html.includes('data-root-tab="herdr" type="button">终端'));
     assert.ok(html.includes('id="pane-master"'));
     assert.ok(html.includes('id="pane-herdr"'));
+    assert.ok(html.includes('id="pane-dispatch"'));
+    assert.ok(html.includes('id="dispatch-history"'));
 
     // Native ANSI streaming + raw PTY keystrokes + Remote Headless Browser CDP viewport
     assert.ok(html.includes('renderAnsiHtml'));
@@ -364,6 +371,225 @@ test('Dual-perspective WebUI renders Primary Control Node + Herdr Harness TUI + 
     assert.doesNotThrow(() => new Function(scriptMatch[1]!));
   } finally {
     await relay.stop();
+  }
+});
+
+test('Managed nodes sync policy and resume an encrypted handoff after target and relay restart', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pipibot-managed-nodes-'));
+  const stateFilePath = join(dir, 'auth.json');
+  let relay = new PipiE2EERelayServer({ port: 0, auth: { stateFilePath, exposeDevOtp: true } });
+  const { port } = await relay.start();
+  const origin = 'http://127.0.0.1:' + port;
+  const savedPath = process.env.PATH;
+  const hosts: PipiCliAgentRelayHost[] = [];
+  try {
+    const auth = relay.getAuthService();
+    const signIn = async (email: string) => {
+      const { devCode } = await auth.sendEmailOtp(email);
+      assert.ok(devCode);
+      const { user, accessToken } = auth.verifyEmailOtp(email, devCode);
+      assert.ok(user && accessToken);
+      return { user, accessToken };
+    };
+    const owner = await signIn('fleet@pipibot.dev');
+    const other = await signIn('other-fleet@pipibot.dev');
+    const updatePolicy = (token: string, models: Record<string, string>, autoUpgrade: boolean) =>
+      fetch(origin + '/api/devices/policy', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify({ models, autoUpgrade }),
+      });
+    assert.equal((await updatePolicy('', {}, true)).status, 401);
+    assert.equal((await updatePolicy(owner.accessToken, { codex: '--invalid-option' }, false)).status, 400);
+    assert.equal((await updatePolicy(owner.accessToken, { codex: 'fleet-codex', agy: 'fleet-agy' }, false)).status, 200);
+    assert.deepEqual(new PipiAuthService({ stateFilePath }).getManagedNodePolicy(owner.user.id), {
+      revision: 1, models: { codex: 'fleet-codex', agy: 'fleet-agy' }, autoUpgrade: false,
+    });
+    assert.deepEqual(auth.getManagedNodePolicy(other.user.id), { revision: 0, models: {}, autoUpgrade: true });
+    const login = await (await fetch(origin + '/login')).text();
+    const loginScript = /<script>([\s\S]*?)<\/script>/.exec(login)?.[1];
+    assert.ok(loginScript);
+    assert.doesNotThrow(() => new Function(loginScript));
+
+    for (const bin of ['codex', 'agy']) {
+      writeFileSync(join(dir, bin), [
+        '#!/bin/sh',
+        'cat >/dev/null',
+        'if [ "$3" = fleet-codex ]; then while [ ! -f "$(dirname "$0")/continue" ]; do sleep 0.025; done; fi',
+        'printf "finished via %s\\n" "$*"',
+      ].join('\n'), { mode: 0o755 });
+    }
+    process.env.PATH = dir + ':' + savedPath;
+
+    const sourceWorkspace = join(dir, 'source-workspace');
+    const targetWorkspace = join(dir, 'target-workspace');
+    execFileSync('git', ['init', '-q', sourceWorkspace]);
+    writeFileSync(join(sourceWorkspace, 'progress.txt'), 'initial task state\n');
+    execFileSync('git', ['-C', sourceWorkspace, 'add', 'progress.txt']);
+    execFileSync('git', ['-C', sourceWorkspace, '-c', 'user.name=PiPiBot', '-c', 'user.email=local@pipibot.dev', 'commit', '-qm', 'Create test worktree']);
+    execFileSync('git', ['clone', '-q', sourceWorkspace, targetWorkspace]);
+    writeFileSync(join(sourceWorkspace, 'progress.txt'), 'tracked progress from the source node\n');
+
+    const startHost = async (deviceName: string, identity = generateE2EEIdentity()) => {
+      const host = new PipiCliAgentRelayHost({
+        ...owner,
+        relayOrigin: origin,
+        hostId: identity.hostId,
+        hostPublicKeyB64Url: identity.publicKeyB64Url,
+        hostPrivateKeyB64Url: Buffer.from(identity.privateKeyHex, 'hex').toString('base64url'),
+        updatedAt: new Date().toISOString(),
+      }, {
+        deviceName,
+        workspacePath: deviceName === 'Source node' ? sourceWorkspace : targetWorkspace,
+        sessionDir: join(dir, identity.hostId),
+      });
+      hosts.push(host);
+      await host.start();
+      return identity;
+    };
+    const source = await startHost('Source node');
+    const target = await startHost('Target node');
+
+    const connect = async (host: typeof source) => {
+      const client = generateE2EEIdentity();
+      const clientId = client.hostId;
+      const sid = 'managed_test';
+      const key = deriveSessionKey(client.privateKeyHex, host.publicKeyB64Url, host.hostId, sid);
+      const ws = await connectMinimalWebSocket('ws://127.0.0.1:' + port + '/ws');
+      const messages: Record<string, unknown>[] = [];
+      ws.onMessage((raw) => messages.push(JSON.parse(raw)));
+      ws.sendText(JSON.stringify({ type: 'client_join', clientId, hostId: host.hostId }));
+      await waitUntil(() => messages.some((msg) => msg.type === 'joined' && msg.hostOnline === true));
+      let seq = 0;
+      return async <T>(method: string, path: string, body?: object, token = owner.accessToken): Promise<T> => {
+        const reqId = String(++seq);
+        const frame = sealE2EEFrame({
+          sessionKey: key, hostId: host.hostId, clientId, sid, dir: 'c2h', seq, clientPubKey: client.publicKeyB64Url,
+          plaintext: { kind: 'http_req', method, path, reqId, body, token },
+        });
+        messages.length = 0;
+        ws.sendText(JSON.stringify(frame));
+        let response: { kind: string; reqId: string; body: T } | undefined;
+        await waitUntil(() => {
+          for (const msg of messages.splice(0)) {
+            if (msg.type !== 'envelope') continue;
+            const inner = openE2EEFrame<typeof response>(key, msg as unknown as E2EEEncryptedEnvelope, 0);
+            if (inner?.kind === 'http_res' && inner.reqId === reqId) {
+              response = inner;
+              return true;
+            }
+          }
+          return false;
+        });
+        assert.ok(response);
+        return response.body;
+      };
+    };
+
+    const from = await connect(source);
+    const to = await connect(target);
+    type HostInfo = { managedNodePolicyRevision?: number; autoUpgradeEnabled: boolean };
+    assert.equal((await from<HostInfo>('GET', '/api/system/info')).managedNodePolicyRevision, 1);
+    assert.equal((await to<HostInfo>('GET', '/api/system/info')).managedNodePolicyRevision, 1);
+
+    type RunResult = { ok?: boolean; session: { id: string; taskId: string; model: string; outputLines: string[] } };
+    const original = await from<RunResult>('POST', '/api/agents/run', {
+      agent: 'codex', mode: 'cli', prompt: 'Continue the project',
+    });
+    assert.equal(original.session.model, 'fleet-codex');
+    const path = '/api/agents/' + original.session.id + '/handoff';
+    assert.equal((await from<{ running: boolean }>('GET', path)).running, true);
+    assert.deepEqual(await from('GET', path, undefined, other.accessToken), { error: 'unauthorized_same_account_required' });
+
+    assert.equal((await updatePolicy(owner.accessToken, { codex: 'next-codex', agy: 'next-agy' }, false)).status, 200);
+    assert.equal((await from<HostInfo>('GET', '/api/system/info')).managedNodePolicyRevision, 2);
+    assert.equal((await to<HostInfo>('GET', '/api/system/info')).managedNodePolicyRevision, 2);
+    const profile = await fetch(origin + '/api/auth/me', { headers: { Authorization: 'Bearer ' + owner.accessToken } });
+    const profileData = await profile.json() as { managedNodes: Record<string, { appliedRevision: number; autoUpgradeEnabled: boolean }> };
+    for (const node of [source, target]) {
+      assert.equal(profileData.managedNodes[node.hostId]?.appliedRevision, 2);
+      assert.equal(profileData.managedNodes[node.hostId]?.autoUpgradeEnabled, false);
+    }
+    const agy = await to<RunResult>('POST', '/api/agents/run', {
+      agent: 'agy', mode: 'cli', prompt: 'Check the project', waitMs: 1000,
+    });
+    assert.match(agy.session.outputLines.join('\n'), /--model next-agy -p Check the project/);
+
+    hosts[1]!.stop();
+    type Handoff = { id: string; taskId: string; sessionId: string; status: string; error?: string };
+    const handoffs = async (account = owner): Promise<Handoff[]> => {
+      const response = await fetch(origin + '/api/devices/handoffs', {
+        headers: { Authorization: 'Bearer ' + account.accessToken },
+      });
+      return (await response.json()).handoffs;
+    };
+    const plan = { targetHostId: target.hostId, agent: 'agy', mode: 'cli', cwd: targetWorkspace, note: 'private handoff context', syncGit: true };
+    const scheduled = await from<{ id: string; waitingForCheckpoint: boolean }>('POST', path, plan);
+    assert.equal(scheduled.waitingForCheckpoint, true);
+    assert.deepEqual(await from('POST', path, plan), { error: 'handoff_already_planned' });
+    assert.deepEqual(await handoffs(), []);
+    writeFileSync(join(dir, 'continue'), '');
+    await waitUntil(async () => (await handoffs()).some((handoff) => handoff.id === scheduled.id && handoff.status === 'queued'));
+    assert.deepEqual(await handoffs(other), []);
+    const stored = readFileSync(stateFilePath, 'utf8');
+    assert.ok(stored.includes('"ct":'));
+    assert.ok(!stored.includes(plan.note));
+    assert.ok(!stored.includes('Continue the project'));
+
+    hosts[0]!.stop();
+    await relay.stop();
+    relay = new PipiE2EERelayServer({ port, auth: { stateFilePath, exposeDevOtp: true } });
+    await relay.start();
+    assert.equal((await handoffs())[0]?.status, 'queued');
+    await startHost('Target node', target);
+    await startHost('Source node', source);
+    await waitUntil(async () => (await handoffs()).some((handoff) => handoff.id === scheduled.id && handoff.status === 'completed'));
+    const finished = (await handoffs()).find((handoff) => handoff.id === scheduled.id)!;
+    const resumedTarget = await connect(target);
+    const resumedSource = await connect(source);
+    const continued = await resumedTarget<RunResult>('GET', '/api/agents/' + finished.sessionId);
+    assert.equal(continued.session.taskId, original.session.taskId);
+    assert.equal(finished.taskId, original.session.taskId);
+    assert.equal(continued.session.model, 'next-agy');
+    assert.match(continued.session.outputLines.join('\n'), /exec -m fleet-codex Continue the project/);
+    assert.match(continued.session.outputLines.join('\n'), /private handoff context/);
+    assert.equal(readFileSync(join(targetWorkspace, 'progress.txt'), 'utf8'), 'tracked progress from the source node\n');
+    assert.equal((await resumedSource<{ prompt: string }>('GET', path)).prompt, 'Continue the project');
+
+    const invalidTargetPath = await resumedTarget<{ id: string }>('POST', '/api/agents/' + finished.sessionId + '/handoff', {
+      targetHostId: source.hostId, agent: 'codex', mode: 'cli', cwd: join(dir, 'missing'), note: '',
+    });
+    await waitUntil(async () => (await handoffs()).some((handoff) =>
+      handoff.id === invalidTargetPath.id && handoff.status === 'failed' && handoff.error === 'workspace_not_found'
+    ));
+    const dirtyWorkspace = await resumedTarget<{ id: string }>('POST', '/api/agents/' + finished.sessionId + '/handoff', {
+      targetHostId: source.hostId, agent: 'codex', mode: 'cli', cwd: sourceWorkspace, note: '', syncGit: true,
+    });
+    await waitUntil(async () => (await handoffs()).some((handoff) =>
+      handoff.id === dirtyWorkspace.id && handoff.status === 'failed' && handoff.error === 'target_workspace_dirty'
+    ));
+  } finally {
+    writeFileSync(join(dir, 'continue'), '');
+    for (const host of hosts) host.stop();
+    process.env.PATH = savedPath;
+    await relay.stop();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('Windows agent lookup understands npm shims and prefers a native executable', () => {
+  const root = mkdtempSync(join(tmpdir(), 'agent lookup '));
+  try {
+    writeFileSync(join(root, 'codex.cmd'), '"%_prog%" "%dp0%\\codex.mjs" %*\r\n');
+    writeFileSync(join(root, 'codex.mjs'), 'console.log(process.argv[2])');
+    const entry = resolveWindowsAgent(root, 'codex')!;
+    assert.equal(entry, join(root, 'codex.mjs'));
+    assert.equal(execFileSync(process.execPath, [entry, 'hello & goodbye'], { encoding: 'utf8' }).trim(), 'hello & goodbye');
+    writeFileSync(join(root, 'codex.exe'), '');
+    assert.equal(resolveWindowsAgent(root, 'codex'), join(root, 'codex.exe'));
+    assert.equal(resolveWindowsAgent(root, 'missing'), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
@@ -465,7 +691,7 @@ test('Managed node CLI auto-upgrade: /cli/version.json SHA-256 verification, ato
         edge: { url: string; sha256: string; bytes: number };
       };
     };
-    assert.equal(manifest.version, '0.14.0');
+    assert.equal(manifest.version, PIPIBOT_CLI_VERSION);
     assert.ok(manifest.artifacts.node?.sha256 && manifest.artifacts.node.sha256.length === 64);
     assert.ok(manifest.artifacts.lite.sha256.length === 64);
     assert.ok(manifest.artifacts.edge.sha256.length === 64);
@@ -473,7 +699,7 @@ test('Managed node CLI auto-upgrade: /cli/version.json SHA-256 verification, ato
     // 2. Response headers match manifest SHA-256
     const nodeRes = await fetch(`${baseHttp}/cli/pipibot.ts`);
     assert.equal(nodeRes.headers.get('x-pipibot-cli-sha256'), manifest.artifacts.node.sha256);
-    assert.equal(nodeRes.headers.get('x-pipibot-cli-version'), '0.14.0');
+    assert.equal(nodeRes.headers.get('x-pipibot-cli-version'), PIPIBOT_CLI_VERSION);
 
     // 3. Simulate an outdated installed CLI and verify atomic self-upgrade + idempotent re-check
     const installedPath = join(sandboxDir, 'pipibot.ts');
@@ -486,7 +712,7 @@ test('Managed node CLI auto-upgrade: /cli/version.json SHA-256 verification, ato
     });
     assert.equal(up1.ok, true);
     assert.equal(up1.updated, true);
-    assert.equal(up1.latestVersion, '0.14.0');
+    assert.equal(up1.latestVersion, PIPIBOT_CLI_VERSION);
     assert.equal(up1.localSha256, manifest.artifacts.node.sha256);
     assert.ok(readFileSync(installedPath, 'utf8').includes('PIPIBOT_CLI_VERSION'));
 
@@ -511,17 +737,154 @@ test('Managed node CLI auto-upgrade: /cli/version.json SHA-256 verification, ato
     const shFile = join(sandboxDir, 'pipibot-edge.sh');
     writeFileSync(shFile, shCode, 'utf8');
     execFileSync('sh', ['-n', shFile]);
+    const env = { ...process.env, HOME: sandboxDir, PIPIBOT_RELAY_ORIGIN: baseHttp };
+    for (const [cmd, path, code] of [['sh', shFile, shCode], ['python3', pyFile, pyCode]]) {
+      writeFileSync(path, code + '\n# outdated\n');
+      await promisify(execFile)(cmd, [path, 'upgrade', '--force'], { env, timeout: 10000 });
+      assert.equal(readFileSync(path, 'utf8'), code);
+    }
   } finally {
     rmSync(sandboxDir, { recursive: true, force: true });
     await relay.stop();
   }
 });
 
-async function waitUntil(cond: () => boolean, timeoutMs = 3000): Promise<void> {
+async function waitUntil(cond: () => boolean | Promise<boolean>, timeoutMs = 3000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (cond()) return;
+    if (await cond()) return;
     await new Promise((r) => setTimeout(r, 20));
   }
   throw new Error('Timed out waiting for condition');
 }
+
+test('One home runs parallel device tools, resumes a large artifact, and accepts follow-ups from another client', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pipibot-home-'));
+  const relay = new PipiE2EERelayServer({ port: 0, auth: { inMemory: true, exposeDevOtp: true } });
+  const { port } = await relay.start();
+  const relayOrigin = 'http://127.0.0.1:' + port;
+  const hosts: PipiCliAgentRelayHost[] = [];
+  const peers: FleetPeer[] = [];
+  try {
+    const service = relay.getAuthService();
+    const email = 'home@pipibot.dev';
+    const login = service.verifyEmailOtp(email, (await service.sendEmailOtp(email)).devCode!);
+    const launch = async (name: string, config: object, identity = generateE2EEIdentity(), harnessIds: string[] = []) => {
+      const auth = { user: login.user!, accessToken: login.accessToken!, relayOrigin, hostId: identity.hostId,
+        hostPrivateKeyB64Url: Buffer.from(identity.privateKeyHex, 'hex').toString('base64url'),
+        hostPublicKeyB64Url: identity.publicKeyB64Url, updatedAt: new Date().toISOString() };
+      const configPath = join(root, name + '.json');
+      writeFileSync(configPath, JSON.stringify(config));
+      const host = new PipiCliAgentRelayHost(auth, {
+        deviceName: name, configPath, sessionDir: join(root, name), workspacePath: root, harnessIds,
+      });
+      await host.start();
+      hosts.push(host);
+      const directory = async () => (await (await fetch(relayOrigin + '/api/devices', {
+        headers: { Authorization: 'Bearer ' + auth.accessToken },
+      })).json()).devices;
+      await waitUntil(async () => (await directory()).some((v) => v.hostId === identity.hostId && v.isOnline));
+      const node = (await directory()).find((v) => v.hostId === identity.hostId);
+      const client = (direct = false) => {
+        const peer = new FleetPeer(auth, { ...node, direct: direct ? node.direct : [] });
+        peers.push(peer);
+        return peer;
+      };
+      return { host, node, client, identity };
+    };
+    const config = {
+      home: true, direct: false,
+      workflows: { build: { steps: [{ tool: 'pack' }, { tool: 'report', after: [] },
+        { tool: 'verify', input: 0, after: [0,1], confirm: true }] } },
+      tools: { pack: { command: process.execPath, args: ['-e',
+        "require('fs').writeFileSync(process.argv[1], Buffer.alloc(26 * 1024 * 1024, 7))", '{output}'], output: 'sample.bin' } },
+      agents: { custom: { name: 'Local echo', command: process.execPath, args: ['-e','console.log(process.argv[1])','{prompt}'],
+        interactiveArgs: ['-e', "console.log('tty=' + process.stdin.isTTY, process.argv[1]); process.stdin.once('data', buf => { console.log('received=' + buf); process.exit(0); })", '{prompt}'] } },
+    };
+    const home = await launch('home', config);
+    const air = await launch('air', { address: '127.0.0.1', tools: {
+      verify: { command: process.execPath, args: ['-e', "console.log(require('fs').statSync(process.argv[1]).size)", '{input}'] },
+    } });
+    await launch('server', { direct: false, tools: { report: { command: process.execPath, args: ['-v'] } } });
+    assert.equal(home.node.runtime.role, 'home');
+    const phone = home.client();
+    const project = await phone.request('/api/work/project', { name: 'Demo', agent: 'custom', cwd: root, hostId: home.node.hostId });
+    const task = await phone.request('/api/work/create', { goal: 'Compile', workflow: 'build', projectId: project.id });
+    const read = (peer: FleetPeer) => peer.request('/api/work/task', { id: task.id });
+    await waitUntil(async () => (await read(phone)).status === 'approval', 12000);
+    const first = await read(phone);
+    assert.equal(first.steps[0].artifact.bytes, 26 * 1024 * 1024);
+    assert.equal(first.steps[1].transport, 'relay');
+    const stepId = first.steps[2].id;
+    const local = air.client(true);
+    const part = await local.request('/api/work/peer/write', { id: stepId, offset: 0, data: Buffer.alloc(1000, 7).toString('base64') });
+    assert.equal(part.offset, 1000);
+    assert.equal(local.transport, 'direct');
+    phone.close();
+    home.host.stop();
+    const restored = await launch('home', config, home.identity);
+    const tablet = restored.client();
+    assert.equal((await tablet.request('/api/work/overview', {})).projects[0].id, project.id);
+    await tablet.request('/api/work/approve', { id: task.id, stepId });
+    await waitUntil(async () => (await read(tablet)).status === 'review', 18000);
+    const finished = await read(tablet);
+    assert.equal(finished.steps[2].transport, 'local → direct');
+    assert.equal(finished.steps[2].transferred, 26 * 1024 * 1024);
+    assert.match(finished.steps[2].result, /27262976/);
+    await tablet.request('/api/work/continue', { id: task.id, prompt: 'Summarize' });
+    await waitUntil(async () => (await read(tablet)).status === 'review', 8000);
+    assert.match((await read(tablet)).steps[3].result, /27262976[\s\S]*Summarize/);
+    assert.equal((await tablet.request('/api/work/accept', { id: task.id })).status, 'accepted');
+
+    if (process.platform !== 'win32') {
+      const terminal = await tablet.request('/api/work/create', { goal: 'Stay attached', projectId: project.id, mode: 'tui' });
+      const snapshot = () => tablet.request('/api/work/task', { id: terminal.id });
+      await waitUntil(async () => (await snapshot()).status === 'interactive', 6000);
+      const step = (await snapshot()).steps[0];
+      const endpoint = '/api/agents/' + step.sessionId;
+      const desktop = restored.client();
+      await waitUntil(async () => (await desktop.request(endpoint + '/attach', {})).rawBuffer.includes('tty=true Stay attached'));
+      desktop.close();
+      const mobile = restored.client();
+      const attached = await mobile.request(endpoint + '/takeover', {});
+      assert.equal(attached.sessionId, step.sessionId);
+      await mobile.request(endpoint + '/input', { text: 'from-phone' });
+      await waitUntil(async () => (await snapshot()).status === 'terminal_review', 7000);
+      assert.match((await tablet.request(endpoint + '/attach', {})).rawBuffer, /received=from-phone/);
+      const reviewed = await tablet.request('/api/work/finish', { id: terminal.id, stepId: step.id, prompt: 'verified' });
+      assert.equal(reviewed.status, 'review');
+      assert.equal(reviewed.steps[0].result, 'verified');
+
+      const savedPath = process.env.PATH;
+      writeFileSync(join(root, 'codex'), [
+        '#!/usr/bin/env node',
+        "console.log(JSON.stringify({type:'thread.started',thread_id:'reuse-123'}));",
+        "console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(process.argv.slice(2))}}));",
+        "console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:90,cached_input_tokens:70,output_tokens:10}}));",
+      ].join('\n'), { mode: 0o755 });
+      process.env.PATH = root + ':' + savedPath;
+      try {
+        const studio = await launch('studio', { direct: false }, generateE2EEIdentity(), ['codex']);
+        const thread = await tablet.request('/api/work/create', { goal: 'First instruction', agent: 'codex', hostId: studio.node.hostId });
+        const status = () => tablet.request('/api/work/task', { id: thread.id });
+        await waitUntil(async () => (await status()).status === 'review', 7500);
+        const firstTurn = (await status()).steps[0];
+        assert.equal(firstTurn.nativeSession, 'reuse-123');
+        assert.deepEqual(firstTurn.usage, { input: 90, cached: 70, output: 10 });
+        await tablet.request('/api/work/continue', { id: thread.id, prompt: 'Only the delta' });
+        await waitUntil(async () => (await status()).status === 'review', 7500);
+        const follow = (await status()).steps[1];
+        const args = JSON.parse(follow.result);
+        assert.deepEqual(args.slice(0,3), ['exec', 'resume', '--json']);
+        assert.deepEqual(args.slice(-2), ['reuse-123','Only the delta']);
+        assert.equal(follow.node, studio.node.hostId);
+        assert.ok(!follow.result.includes('First instruction'));
+      } finally { process.env.PATH = savedPath; }
+    }
+  } finally {
+    for (const peer of peers) peer.close();
+    for (const host of hosts) host.stop();
+    await relay.stop();
+    rmSync(root, { recursive: true, force: true });
+  }
+});

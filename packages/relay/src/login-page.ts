@@ -123,6 +123,28 @@ export function renderLoginAndDevicesHTML(): string {
       grid-template-columns: repeat(2, minmax(0, 1fr));
       gap: 12px;
     }
+    #installPlatform {
+      min-height: 44px;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      background: var(--card-solid);
+      color: var(--ink);
+      font: inherit;
+      padding: 0 8px;
+    }
+    #nodeInstaller { order: -1; min-width: 0; }
+    #nodeInstaller label { display: flex; align-items: center; min-height: 44px; gap: 6px; }
+    .node-policy-fields {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+      gap: 12px;
+      margin: 12px 0;
+    }
+    .node-policy-fields label {
+      display: grid;
+      gap: 5px;
+      font-size: 12px;
+    }
     .enroll-card {
       padding: 16px;
       border-radius: 14px;
@@ -468,7 +490,16 @@ export function renderLoginAndDevicesHTML(): string {
     }
     @media (max-width: 520px) {
       .card { padding: 24px 18px 22px; border-radius: 18px; }
-      .device-item { flex-direction: column; align-items: stretch; }
+      .nav-right { min-width: 0; }
+      .nav-link { display: none; }
+      #userChip { min-width: 0; }
+      #userLabel { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42vw; }
+      .device-item { flex-wrap: wrap; }
+      .device-item .device-left { flex: 1; min-width: 126px; }
+      .device-item .device-name-row { overflow-wrap: anywhere; }
+      .device-item .device-icon { display: none; }
+      .btn.sm { min-height: 44px; padding: 0 10px; }
+      .enroll-section summary { min-height: 44px; cursor: pointer; }
     }
   </style>
 </head>
@@ -536,7 +567,7 @@ export function renderLoginAndDevicesHTML(): string {
         <div id="loginMsg" class="msg"></div>
 
         <div class="trust-note">
-          <span>🔒 全程端到端加密 · 对话与文件仅存本机</span>
+          <span>完整版设备支持端到端加密</span>
           <a href="/download">下载 Mac 客户端 →</a>
         </div>
       </section>
@@ -546,7 +577,6 @@ export function renderLoginAndDevicesHTML(): string {
         <div class="dash-head">
           <div>
             <h1>我的设备</h1>
-            <p>选择任意在线主机，即可通过端到端加密通道远程对话、审阅文件或接管 Agent。</p>
           </div>
           <button class="btn sm" onclick="refreshMe()">刷新状态</button>
         </div>
@@ -554,45 +584,63 @@ export function renderLoginAndDevicesHTML(): string {
         <div id="deviceList" class="device-list"></div>
 
         <div id="emptyDevices" class="empty-box" style="display:none;">
-          当前账号下暂无已纳管设备，按照下方桌面端或 CLI 端步骤 30 秒即可上线。
+          还没有添加设备。
         </div>
 
         <div id="devicesMsg" class="msg"></div>
 
+        <details class="enroll-section">
+          <summary>模型与自动更新</summary>
+          <form id="nodePolicyForm">
+            <div class="node-policy-fields">
+              <label>Codex<input type="text" name="codex" placeholder="使用节点默认值" maxlength="160" /></label>
+              <label>Antigravity (AGY)<input type="text" name="agy" placeholder="使用节点默认值" maxlength="160" /></label>
+              <label>Claude Code<input type="text" name="claude-code" placeholder="使用节点默认值" maxlength="160" /></label>
+              <label>Pi<input type="text" name="pi" placeholder="使用节点默认值" maxlength="160" /></label>
+              <label>OpenCode<input type="text" name="opencode" placeholder="使用节点默认值" maxlength="160" /></label>
+              <label>Oh My Pi<input type="text" name="omp" placeholder="使用节点默认值" maxlength="160" /></label>
+            </div>
+            <label><input type="checkbox" id="nodePolicyUpgrade" /> 自动更新完整版客户端</label>
+            <button class="btn primary sm" id="nodePolicySave" type="submit">保存设置</button>
+            <div id="nodePolicyMsg" class="msg" role="status"></div>
+          </form>
+        </details>
+
         <!-- Always-available Enrollment Guide: Desktop vs CLI -->
-        <div class="enroll-section">
-          <div class="enroll-title">纳管新设备</div>
+        <details class="enroll-section" id="addDevice">
+          <summary class="enroll-title">添加设备</summary>
           <div class="enroll-grid">
             <div class="enroll-card">
               <div class="enroll-card-head">
-                <span>💻 桌面端纳管（Mac 主力机）</span>
+                <span>Mac 客户端</span>
                 <a class="btn sm" href="/download">下载 Mac 版</a>
               </div>
               <ol class="enroll-steps">
                 <li>下载并打开 PiPiBot Mac 客户端</li>
                 <li>进入 <b>设置 → 远程互联</b> 登录当前账号</li>
-                <li>自动常驻免费加密中转并出现在上方列表</li>
+                <li>在「我的设备」查看连接状态</li>
               </ol>
             </div>
 
-            <div class="enroll-card">
-              <div class="enroll-card-head">
-                <span>🖥️ CLI 端纳管（Linux / 远程开发机）</span>
-                <button class="btn sm" id="copyCliBtn" onclick="copyCliCmd()">复制命令</button>
-              </div>
-              <div class="cmd-box">
-                <span id="cliInstallCmd">curl -fsSL https://pipibot.jimizhou.com/install.sh | sh &amp;&amp; pipibot login &amp;&amp; pipibot up -d</span>
-              </div>
-              <div style="font-size:12px;color:var(--muted);line-height:1.55;">
-                Linux 下 <code>-d</code> 自动注册 <code>systemd</code> 常驻服务（开机自启 &amp; 异常自动拉起），可随时 <code>pipibot status</code> / <code>logs</code> / <code>down</code>。
-              </div>
+            <div class="enroll-card" id="nodeInstaller">
+              <select id="installPlatform" aria-label="要添加的设备">
+                <option value="unix">Mac 或 Linux</option>
+                <option value="windows">Windows · Node.js 22.6+</option>
+                <option value="edge">路由器或小型设备</option>
+              </select>
+              <label><input id="asHome" type="checkbox"> 将这台常开的电脑设为主控</label>
+              <button class="btn primary" id="copyCliBtn" onclick="copyCliCmd()">复制安装命令</button>
+              <details>
+                <summary>查看安装命令</summary>
+                <div class="cmd-box"><span style="white-space:normal;overflow-wrap:anywhere" id="cliInstallCmd"></span></div>
+              </details>
             </div>
           </div>
-        </div>
+        </details>
 
         <div class="dash-footer">
-          <span style="font-size:12px;color:var(--muted);">🔒 免费公共加密中转 · pipibot.jimizhou.com</span>
-          <a class="btn sm" href="/app">打开移动 WebUI</a>
+          <span style="font-size:12px;color:var(--muted);">pipibot.jimizhou.com</span>
+          <a class="btn sm" href="/app?tab=dispatch">打开我的任务</a>
         </div>
       </section>
     </div>
@@ -600,8 +648,15 @@ export function renderLoginAndDevicesHTML(): string {
 
   <script>
     const params = new URLSearchParams(location.search);
+    const setup = ['home', 'add'].includes(params.get('setup')) ? params.get('setup') : '';
     const pendingUserCode = (params.get('code') || '').trim().toUpperCase();
     const justApproved = params.get('approved') === '1';
+    const taskNode = params.get('node') || '';
+    const taskSession = params.get('session') || '';
+    const taskReturn = params.get('tab') === 'dispatch' ? '/app?tab=dispatch'
+      : /^[a-zA-Z0-9_-]{8,64}$/.test(taskNode) && /^[a-zA-Z0-9_-]{0,64}$/.test(taskSession)
+        ? '/app?' + new URLSearchParams({ node: taskNode, session: taskSession })
+        : '';
     let resendCooldown = 0;
     let resendTimer = null;
 
@@ -705,7 +760,7 @@ export function renderLoginAndDevicesHTML(): string {
     }
 
     function startOAuth(provider) {
-      const q = new URLSearchParams({ redirect: '/login' });
+      const q = new URLSearchParams({ redirect: taskReturn || (setup ? '/login?setup=' + setup : '/login') });
       if (pendingUserCode) q.set('code', pendingUserCode);
       location.href = '/api/auth/oauth/' + provider + '/start?' + q.toString();
     }
@@ -740,9 +795,13 @@ export function renderLoginAndDevicesHTML(): string {
 
     async function refreshMe() {
       const token = localStorage.getItem('pipibot_access_token') || '';
-      const res = await fetch('/api/auth/me', {
+      let res = await fetch('/api/auth/me', {
         headers: token ? { Authorization: 'Bearer ' + token } : {}
       });
+      if (token && res.status === 401) {
+        localStorage.removeItem('pipibot_access_token');
+        res = await fetch('/api/auth/me');
+      }
       if (!res.ok) {
         document.getElementById('loginCard').style.display = 'block';
         document.getElementById('devicesCard').style.display = 'none';
@@ -751,6 +810,8 @@ export function renderLoginAndDevicesHTML(): string {
         return;
       }
       const data = await res.json();
+      if (data.accessToken) localStorage.setItem('pipibot_access_token', data.accessToken);
+      if (taskReturn) { location.replace(taskReturn); return; }
       document.getElementById('loginCard').style.display = 'none';
       document.getElementById('devicesCard').style.display = 'block';
       document.getElementById('userChip').style.display = 'flex';
@@ -766,36 +827,81 @@ export function renderLoginAndDevicesHTML(): string {
       const listEl = document.getElementById('deviceList');
       const emptyEl = document.getElementById('emptyDevices');
       const devices = data.devices || [];
+      const policy = data.managedNodePolicy;
+      if (policy) renderNodePolicy(policy);
       listEl.innerHTML = '';
       if (!devices.length) {
+        document.getElementById('addDevice').open = true;
         emptyEl.style.display = 'block';
       } else {
         emptyEl.style.display = 'none';
         for (const dev of devices) {
           const item = document.createElement('div');
           item.className = 'device-item';
-          const connectUrl = '/c/' + encodeURIComponent(dev.hostId) + '#k=' + encodeURIComponent(dev.hostPubKey || '');
+          const home = dev.runtime?.role === 'home';
+          const connectUrl = home ? '/app?tab=dispatch' : '/c/' + encodeURIComponent(dev.hostId) + '#k=' + encodeURIComponent(dev.hostPubKey || '');
           const capsHtml = (dev.capabilities || []).map(c => '<span class="cap">' + escapeHtml(c) + '</span>').join('');
+          const managed = (data.managedNodes || {})[dev.hostId];
+          const policyStatus = managed && policy
+            ? ' · CLI ' + managed.version + ' · ' + (managed.appliedRevision === policy.revision
+              ? '策略已同步 · 自动升级' + (managed.autoUpgradeEnabled ? '开启' : '关闭')
+              : '等待同步')
+            : '';
           item.innerHTML =
             '<div class="device-left">' +
               '<div class="device-icon">' + platformEmoji(dev.platform) + '</div>' +
               '<div style="min-width:0;">' +
                 '<div class="device-name-row">' +
                   '<span class="dot ' + (dev.isOnline ? 'on' : '') + '"></span>' +
-                  '<span>' + escapeHtml(dev.name) + '</span>' +
+                  '<span>' + escapeHtml(dev.name) + (home ? ' · 主控' : '') + '</span>' +
                 '</div>' +
-                '<div class="device-meta">' + escapeHtml(dev.platform.toUpperCase()) + ' · ' + (dev.isOnline ? '已在线 · 加密中转就绪' : '当前离线') + '</div>' +
-                (capsHtml ? '<div class="caps">' + capsHtml + '</div>' : '') +
+                '<div class="device-meta">' + escapeHtml(dev.platform.toUpperCase()) + ' · ' + (dev.isOnline ? '已在线' : '当前离线') + '</div>' +
+                (capsHtml || policyStatus ? '<details><summary>详情</summary><div class="caps">' + capsHtml + '</div>' +
+                  escapeHtml(policyStatus.slice(3) || dev.runtime?.version) + '</details>' : '') +
               '</div>' +
             '</div>' +
             '<div style="display:flex;gap:8px;align-items:center;flex-shrink:0;">' +
-              (dev.isOnline ? '<a class="btn primary sm" href="' + connectUrl + '">连接接管</a>' : '<span style="font-size:12px;color:var(--muted);padding:0 6px;">离线</span>') +
+              (dev.isOnline ? '<a class="btn primary sm" href="' + connectUrl + '">打开</a>' : '<span style="font-size:12px;color:var(--muted);padding:0 6px;">离线</span>') +
               '<button class="btn sm ghost" onclick="removeDevice(\\'' + dev.id + '\\')">移除</button>' +
             '</div>';
           listEl.appendChild(item);
         }
       }
     }
+
+    function renderNodePolicy(policy) {
+      for (const input of document.querySelectorAll('#nodePolicyForm input[name]')) {
+        input.value = policy.models[input.name] || '';
+      }
+      document.getElementById('nodePolicyUpgrade').checked = policy.autoUpgrade;
+    }
+
+    document.getElementById('nodePolicyForm').onsubmit = async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const models = Object.fromEntries(Array.from(new FormData(form), ([id, value]) => [id, value.trim()]).filter(([, value]) => value));
+      const autoUpgrade = document.getElementById('nodePolicyUpgrade').checked;
+      const button = document.getElementById('nodePolicySave');
+      const token = localStorage.getItem('pipibot_access_token') || '';
+      button.disabled = true;
+      try {
+        const res = await fetch('/api/devices/policy', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+          body: JSON.stringify({ models, autoUpgrade }),
+        });
+        if (!res.ok) {
+          showMsg('nodePolicyMsg', res.status === 400 ? '请输入模型 ID，例如 provider/model。' : '保存失败，请重试。', 'err');
+          return;
+        }
+        showMsg('nodePolicyMsg', '策略已保存。', 'ok');
+        await refreshMe();
+      } catch {
+        showMsg('nodePolicyMsg', '连接中断，请刷新策略状态。', 'err');
+      } finally {
+        button.disabled = false;
+      }
+    };
 
     async function removeDevice(id) {
       const token = localStorage.getItem('pipibot_access_token') || '';
@@ -820,15 +926,50 @@ export function renderLoginAndDevicesHTML(): string {
       return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     }
 
+    const asHome = document.getElementById('asHome');
+    const installPlatform = document.getElementById('installPlatform');
+    if (navigator.platform.startsWith('Win')) installPlatform.value = 'windows';
+    if (setup) {
+      document.getElementById('addDevice').open = true;
+      asHome.checked = setup === 'home';
+    }
+    installPlatform.onchange = asHome.onchange = () => {
+      const edge = installPlatform.value === 'edge';
+      const home = !edge && asHome.checked;
+      asHome.closest('label').style.display = edge ? 'none' : '';
+      const command = document.getElementById('cliInstallCmd');
+      if (installPlatform.value === 'windows') {
+        const code = [
+          "const fs=require('fs'),dir=require('os').homedir()+'/.pipibot/bin',file=dir+'/pipibot.ts'",
+          "const origin='" + location.origin + "'",
+          "const m=await (await fetch(origin+'/cli/version.json')).json()",
+          "const data=Buffer.from(await (await fetch(origin+'/cli/pipibot.ts')).arrayBuffer())",
+          "if(require('crypto').createHash('sha256').update(data).digest('hex')!==m.artifacts.node.sha256) throw Error('Checksum mismatch')",
+          "fs.mkdirSync(dir,{recursive:true})",
+          "fs.writeFileSync(file,data)",
+          "require('child_process').execFileSync(process.execPath,['--experimental-strip-types',file,'up','-d'" + (home ? ",'--home'" : "") + "],{stdio:'inherit',env:{...process.env,PIPIBOT_RELAY_ORIGIN:origin}})"
+        ];
+        command.textContent = 'node -e "(async()=>{' + code.join(';') + '})()"';
+        return;
+      }
+      const download = edge ? 'wget -qO- ' : 'curl -fsSL ';
+      command.textContent = download + location.origin + '/install.sh | ' + (home ? 'PIPIBOT_MODE=node ' : '') +
+        'sh && export PATH="$HOME/.local/bin:$PATH" && pipibot login && pipibot up -d' + (home ? ' --home' : '');
+    };
+    asHome.onchange();
+
     async function copyCliCmd() {
-      const el = document.getElementById('cliInstallCmd');
-      const cmd = (el && el.textContent ? el.textContent.trim() : '') || 'curl -fsSL https://pipibot.jimizhou.com/install.sh | sh && pipibot login && pipibot up -d';
+      const cmd = document.getElementById('cliInstallCmd').textContent;
       try {
         await navigator.clipboard.writeText(cmd);
         const btn = document.getElementById('copyCliBtn');
         btn.textContent = '已复制 ✓';
-        setTimeout(() => { btn.textContent = '复制命令'; }, 2000);
-      } catch {}
+        setTimeout(() => { btn.textContent = '复制安装命令'; }, 2000);
+      } catch {
+        const text = document.getElementById('cliInstallCmd');
+        text.closest('details').open = true;
+        window.getSelection().selectAllChildren(text);
+      }
     }
 
     document.getElementById('otpInput').addEventListener('keydown', (e) => {

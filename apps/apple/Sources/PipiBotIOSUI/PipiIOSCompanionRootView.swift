@@ -65,6 +65,7 @@ public struct PipiIOSCompanionRootView: View {
     @State private var showVoiceSheet: Bool = false
     @State private var showTerminalSheet: Bool = false
     @State private var showNewBoardTaskSheet: Bool = false
+    @State private var showFleetSheet = false
     @State private var showAddBotSheet: Bool = false
     @State private var showAddModelSheet: Bool = false
     @State private var showAdvancedConnection: Bool = false
@@ -103,6 +104,59 @@ public struct PipiIOSCompanionRootView: View {
             + store.boardNeedsYouThreads.count
             + store.worktreeSessions.filter { $0.status == .readyForReview }.count
             + store.blueprintEvolutionProposals.filter { $0.status == .pending }.count
+    }
+
+    private enum IOSFocusAction {
+        case needsYou
+        case claimNext
+        case monitor
+        case createTask
+
+        var iconName: String {
+            switch self {
+            case .needsYou: return "bell.badge"
+            case .claimNext: return "arrow.right.circle"
+            case .monitor: return "waveform.path.ecg"
+            case .createTask: return "plus.circle"
+            }
+        }
+    }
+
+    private var iosFocusAction: IOSFocusAction {
+        if totalPendingAttentionCount > 0 { return .needsYou }
+        if store.boardThreads.contains(where: { $0.status == .open }) { return .claimNext }
+        if !store.activeRuns.isEmpty || !store.activeGroupLanes.isEmpty { return .monitor }
+        return .createTask
+    }
+
+    private var iosFocusTitle: String {
+        switch iosFocusAction {
+        case .needsYou: return s.t("先处理待确认事项", "Resolve pending decisions")
+        case .claimNext: return s.t("继续推进下一项任务", "Continue with the next task")
+        case .monitor: return s.t("查看助手进展", "Check assistant progress")
+        case .createTask: return s.t("把一个目标交给助手", "Hand a goal to your assistants")
+        }
+    }
+
+    private var iosFocusDetail: String {
+        switch iosFocusAction {
+        case .needsYou: return s.t("助手正在等待你的审批或选择。", "An assistant is waiting for your approval or choice.")
+        case .claimNext: return s.t("从任务板认领一项没有阻塞的任务。", "Claim an unblocked task from the board.")
+        case .monitor: return s.t("后台任务正在运行，打开任务板查看状态。", "Background work is running. Open Tasks to see the status.")
+        case .createTask: return s.t("创建任务后，Mac 与远程节点可以继续推进。", "Create a task for your Mac and remote nodes to continue.")
+        }
+    }
+
+    private func performIOSFocusAction() {
+        switch iosFocusAction {
+        case .needsYou:
+            tasksSegment = 0
+        case .claimNext, .monitor:
+            tasksSegment = 1
+        case .createTask:
+            showNewBoardTaskSheet = true
+        }
+        triggerHaptic(.light)
     }
 
     private var activeGroup: PipiGroupChat? {
@@ -179,6 +233,9 @@ public struct PipiIOSCompanionRootView: View {
             newBoardTaskSheet
                 .presentationDetents([.medium])
                 .presentationDragIndicator(.visible)
+        }
+        .sheet(isPresented: $showFleetSheet) {
+            PipiIOSFleetView(account: store.accountClient, s: s)
         }
         .sheet(isPresented: $showAddBotSheet) {
             addBotCatalogSheet
@@ -424,6 +481,14 @@ public struct PipiIOSCompanionRootView: View {
                 Spacer()
 
                 if selectedTab == .tasks {
+                    Button { showFleetSheet = true } label: {
+                        Image(systemName: "desktopcomputer")
+                            .foregroundStyle(PipiTokens.textPrimary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PipiPressButtonStyle(pressedScale: 0.94))
+                    .accessibilityLabel(s.t("跨设备任务", "Shared tasks"))
                     Button {
                         triggerHaptic(.light)
                         newTaskTitle = ""
@@ -921,6 +986,43 @@ public struct PipiIOSCompanionRootView: View {
 
     private var tasksAndBoardView: some View {
         VStack(spacing: PipiTokens.spacing12) {
+            HStack(spacing: PipiTokens.spacing12) {
+                Image(systemName: iosFocusAction.iconName)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(PipiTokens.soulPrimary)
+                    .frame(width: 30, height: 30)
+                    .background(PipiTokens.soulPrimary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(iosFocusTitle)
+                        .font(PipiTokens.fontCaption.weight(.semibold))
+                        .foregroundStyle(PipiTokens.textPrimary)
+                        .lineLimit(1)
+                    Text(iosFocusDetail)
+                        .font(PipiTokens.fontMicro)
+                        .foregroundStyle(PipiTokens.textSecondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button(action: performIOSFocusAction) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PipiTokens.textPrimary)
+                        .frame(width: 32, height: 32)
+                        .background(PipiTokens.bgSurface, in: Circle())
+                        .overlay(Circle().stroke(PipiTokens.borderSubtle, lineWidth: 1))
+                }
+                .buttonStyle(PipiPressButtonStyle(pressedScale: 0.92))
+                .accessibilityLabel(s.t("打开下一步", "Open next step"))
+            }
+            .padding(.horizontal, PipiTokens.spacing16)
+            .padding(.vertical, 10)
+            .background(PipiTokens.bgCanvas, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(PipiTokens.sheetBorder, lineWidth: 1))
+            .padding(.horizontal, PipiTokens.spacing16)
+
             // Calm 2-segment capsule switcher
             HStack(spacing: 4) {
                 segmentPill(
@@ -1175,7 +1277,7 @@ public struct PipiIOSCompanionRootView: View {
 
             if let claim = thread.claim, thread.status == .claimed {
                 let mins = PipiBoardEngine.parseISO(claim.expiresAt).map { max(1, Int(($0.timeIntervalSinceNow + 59) / 60)) } ?? 15
-                Text(s.t("\(claim.actor.name) 执行中 · 租约剩余 \(mins)m", "\(claim.actor.name) · \(mins)m left"))
+                Text(s.t("\(claim.actor.name) 已认领 · 剩余 \(mins) 分钟", "Claimed by \(claim.actor.name) · \(mins)m left"))
                     .font(PipiTokens.fontCaption)
                     .monospacedDigit()
                     .foregroundStyle(PipiTokens.textSecondary)
@@ -1193,7 +1295,7 @@ public struct PipiIOSCompanionRootView: View {
                             _ = store.claimBoardTask(threadId: thread.id, actor: activeBot)
                             triggerHaptic(.light)
                         } label: {
-                            Text(s.t("派给 \(store.activePersona.name(lang))", "Assign"))
+                            Text(s.t("由 \(store.activePersona.name(lang)) 认领", "Claim"))
                                 .font(PipiTokens.fontCaption.weight(.medium))
                                 .foregroundStyle(PipiTokens.textPrimary)
                                 .padding(.horizontal, 12)

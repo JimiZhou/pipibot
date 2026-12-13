@@ -136,7 +136,7 @@ public struct PipiNeedsYouInboxView: View {
                 .fill(PipiTokens.borderSubtle)
                 .frame(height: 1)
 
-            if approvals.isEmpty && decisions.isEmpty && botProposals.isEmpty {
+            if store.totalNeedsYouCount == 0 {
                 PipiEmptyState(
                     systemImage: "checkmark.seal.fill",
                     title: s.approvalsEmptyTitle,
@@ -145,6 +145,26 @@ public struct PipiNeedsYouInboxView: View {
             } else {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: PipiTokens.spacing16) {
+                        ForEach(store.boardNeedsYouThreads) { thread in
+                            let owner = PipiBoardActorRef(id: "human:owner", name: s.t("我", "Owner"), kind: .human)
+                            PipiListCard(
+                                title: thread.title,
+                                subtitle: thread.messages.last?.body ?? "#\(thread.channelSlug)",
+                                badgeText: s.t("任务板", "Board"),
+                                badgeColor: PipiTokens.stateWarning,
+                                footer: {
+                                    HStack(spacing: PipiTokens.spacing8) {
+                                        PipiActionButton(s.t("确认完成", "Complete"), tone: .primary, density: .desktopCompact) {
+                                            _ = store.completeBoardTask(threadId: thread.id, actor: owner,
+                                                summary: s.t("主人已确认验收通过。", "Approved and completed by owner."))
+                                        }
+                                        PipiActionButton(s.t("重新开放", "Reopen"), tone: .secondary, density: .desktopCompact) {
+                                            _ = store.releaseBoardClaim(threadId: thread.id, actor: owner)
+                                        }
+                                    }
+                                }
+                            )
+                        }
                         ForEach(botProposals) { proposal in
                             PipiListCard(
                                 title: "\(proposal.action.label(lang)): \(proposal.proposedName)",

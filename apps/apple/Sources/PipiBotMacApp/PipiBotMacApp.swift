@@ -256,6 +256,7 @@ struct PipiBotMacApp: App {
             menuBarPopover
                 .environment(\.pipiTextScale, store.uiZoomScale)
                 .onAppear {
+                    store.telemetryMonitor.ensureBackgroundPolling()
                     appDelegate.onGlobalQuickBarHotkey = {
                         toggleQuickBar()
                     }
@@ -400,12 +401,14 @@ struct PipiBotMacApp: App {
             // 2. Compact Telemetry & Enrolled Nodes Card
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 10) {
-                    Text(String(format: "CPU %.0f%%", snap.cpuUsagePercent))
+                    Text(store.telemetryMonitor.cpuHistory.isEmpty ? "CPU —" : String(format: "CPU %.0f%%", snap.cpuUsagePercent))
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(PipiTokens.textSecondary)
                     Text("·")
                         .foregroundStyle(PipiTokens.textMuted)
-                    Text(String(format: s.t("内存 %.1f/%.0f GB", "RAM %.1f/%.0f GB"), snap.memoryUsedGB, snap.memoryTotalGB))
+                    Text(store.telemetryMonitor.hasMemorySample
+                         ? String(format: s.t("内存 %.1f/%.0f GB", "RAM %.1f/%.0f GB"), snap.memoryUsedGB, snap.memoryTotalGB)
+                         : s.t("内存 —", "RAM —"))
                         .font(.system(size: 11, weight: .medium, design: .monospaced))
                         .foregroundStyle(PipiTokens.textSecondary)
                     Spacer()

@@ -124,7 +124,7 @@ export function renderUniversalPWAHTML(options?: {
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="PiPiBot" />
@@ -419,6 +419,22 @@ export function renderUniversalPWAHTML(options?: {
     .herdr-btn.ok { background: rgba(16,185,129,0.18); border-color: rgba(16,185,129,0.4); color: #34D399; }
     .herdr-btn.danger { background: rgba(248,113,113,0.14); border-color: rgba(248,113,113,0.35); color: #FCA5A5; }
     .herdr-btn.active { background: #7C6CF6; border-color: #A598FF; color: #FFF; }
+    #btn-sess-handoff[hidden] { display: none; }
+    .handoff-dialog {
+      width: min(520px, calc(100vw - 32px));
+      background: #191923;
+      color: #f4f4fa;
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 14px;
+      padding: 20px;
+    }
+    .handoff-dialog::backdrop { background: rgba(0,0,0,0.55); }
+    .handoff-dialog form, .handoff-dialog label { display: grid; gap: 8px; }
+    .handoff-dialog form { gap: 14px; }
+    .handoff-dialog h2 { margin: 0; font-size: 16px; }
+    .handoff-dialog label { font-size: 12px; }
+    .handoff-dialog textarea { resize: vertical; }
+    #handoff-status { margin: 0; font-size: 12px; color: var(--term-muted); }
 
     .session-list { display: flex; flex-direction: column; gap: 5px; }
     .session-item {
@@ -680,7 +696,7 @@ export function renderUniversalPWAHTML(options?: {
 
     /* Mobile Bottom Tab Bar */
     .mobile-bottom-bar {
-      display: none; flex-shrink: 0; grid-template-columns: repeat(2, 1fr); gap: 6px;
+      display: none; flex-shrink: 0; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px;
       padding: 6px 12px calc(env(safe-area-inset-bottom) + 8px);
       background: var(--glass); border-top: 1px solid var(--border);
       backdrop-filter: saturate(180%) blur(20px);
@@ -690,6 +706,77 @@ export function renderUniversalPWAHTML(options?: {
       font-size: 12px; font-weight: 650; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px;
     }
     .mobile-tab.active { background: var(--soul-soft); color: var(--soul); }
+    .mobile-tab { min-height: 44px; }
+    .dispatch-pane { overflow-y: auto; }
+    .dispatch-main:has(#work-area:not([hidden])) { max-width: 700px; }
+    #work-area { margin-bottom: 12px; }
+    #work-setup { padding: 28px 0; text-align: center; }
+    #work-setup .btn { background: var(--soul); color: var(--soul-ink); min-height: 44px; padding: 0 20px; border-radius: 22px; text-decoration: none; }
+    #work-form { gap: 10px; border-radius: 16px; box-shadow: var(--shadow-sm); }
+    #work-goal { border: 0; background: transparent; padding: 4px; resize: none; line-height: 1.55; }
+    #work-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    #work-options { min-width: 0; }
+    #work-options[open] { flex: 1; }
+    #work-controls:has(details[open]) { display: grid; grid-template-columns: 1fr; }
+    #work-controls summary, #work-devices summary { font-size: .91rem; color: var(--ink-2); }
+    #work-options summary { overflow-wrap: anywhere; }
+    #work-submit, #work-steps .primary { background: var(--soul); color: var(--soul-ink); padding: 0 20px; border-radius: 22px; font-size: .94rem; }
+    #work-submit { flex-shrink: 0; }
+    #work-submit:disabled { opacity: .55; }
+    #work-summary { border: 0; background: transparent; padding: 20px 0 0; gap: 8px; }
+    #work-steps { display: grid; gap: 10px; }
+    #work-steps p, #work-steps h3 { margin: 0; }
+    #work-steps h3 { font-size: 1.16rem; }
+    #work-steps strong { padding-top: 12px; font-weight: 500; }
+    #work-steps details { border-bottom: 1px solid var(--border); color: var(--ink-2); }
+    #work-back { margin-bottom: 14px; }
+    #work-follow { display: grid; gap: 8px; padding-top: 20px; }
+    #work-recent .dispatch-job { display: grid; gap: 6px; padding: 14px 0; font-size: 1rem; }
+    #work-recent small { color: var(--ink-2); }
+    #work-recent small.attention { color: var(--warn); }
+    #work-recent:empty::after { content: '还没有任务。'; color: var(--ink-2); }
+    #work-devices > summary { cursor: pointer; padding: 14px 0; }
+    #work-devices #work-nodes { font-size: .84rem; color: var(--ink-2); }
+    #work-feedback { color: var(--err); }
+    .dispatch-main:has(#work-detail:not([hidden])) #work-form { display: none; }
+    .dispatch-main:has(#work-detail:not([hidden])) #work-devices, .dispatch-main:has(#work-detail:not([hidden])) #work-title { display: none; }
+    .dispatch-main:has(#work-detail:not([hidden])) #work-summary { padding-top: 0; }
+    #work-area [hidden] { display: none; }
+    #work-steps, #work-nodes { overflow-wrap: anywhere; font-size: .9rem; }
+    #work-steps pre { white-space: pre-wrap; max-height: 16rem; overflow-y: auto; }
+    #work-recent { max-height: 24rem; overflow-y: auto; }
+    #work-area summary { cursor: pointer; padding: 12px 0; }
+    #work-area label { margin-bottom: 8px; }
+    #work-steps .dispatch-job { color: var(--ink-2); font-size: .9rem; }
+    #work-area .dispatch-job { min-height: 44px; }
+
+    .dispatch-main { width: min(920px, 100%); margin: 0 auto; padding: 22px 16px 32px; }
+    .dispatch-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; }
+    .dispatch-heading h1, .dispatch-card h2 { margin: 0; }
+    .dispatch-heading h1 { font-size: 1.45rem; letter-spacing: -.02em; }
+    .dispatch-card h2 { font-size: 1rem; }
+    .dispatch-columns { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+    .dispatch-card {
+      display: grid; gap: 12px; padding: 16px; background: var(--surface);
+      border: 1px solid var(--border); border-radius: 14px;
+    }
+    .dispatch-card label { display: grid; gap: 5px; font-size: .875rem; }
+    .dispatch-card input, .dispatch-card select, .dispatch-card textarea {
+      width: 100%; min-height: 44px; padding: 8px 10px; color: var(--ink);
+      font: inherit; font-size: 1rem; border: 1px solid var(--border);
+      border-radius: 8px; background: var(--canvas);
+    }
+    .dispatch-card textarea { resize: vertical; }
+    .dispatch-card .btn { min-height: 44px; }
+    .dispatch-job {
+      width: 100%; text-align: left; font: inherit; min-height: 44px;
+      color: var(--ink); background: transparent; border: 0;
+      border-bottom: 1px solid var(--border); padding: 8px 0; overflow-wrap: anywhere;
+    }
+    .dispatch-job:enabled { cursor: pointer; }
+    .dispatch-job:enabled:hover { color: var(--soul); }
+    #dispatch-feedback, #dispatch-empty { margin: 0; font-size: .875rem; color: var(--ink-2); }
+    #handoff-history-section[hidden] { display: none; }
 
     @media (max-width: 860px) {
       .global-header { grid-template-columns: 1fr auto; }
@@ -714,6 +801,11 @@ export function renderUniversalPWAHTML(options?: {
       .herdr-rail { max-height: 220px; border-right: 0; border-bottom: 1px solid var(--term-border); padding: 8px 10px; }
       .stage-body.mode-split { flex-direction: column; }
       .stage-body.mode-split .pane-tui { border-right: 0; border-bottom: 1px solid var(--term-border); }
+      .dispatch-columns { grid-template-columns: 1fr; }
+      .stage-bar { overflow-x: auto; }
+      .stage-bar .herdr-btn { min-height: 40px; }
+      .handoff-dialog { max-height: calc(100dvh - 32px); overflow: auto; }
+      .handoff-dialog .herdr-input, .handoff-dialog .herdr-select { font-size: 16px; }
     }
   </style>
 </head>
@@ -732,13 +824,14 @@ export function renderUniversalPWAHTML(options?: {
     <!-- Top-Level 2-Tab Perspective Switch -->
     <nav class="root-tabs" aria-label="主视角切换">
       <button class="root-tab active" data-root-tab="master" type="button">
-        <span>🧭 主节点总控</span>
+        <span>对话</span>
         <span class="root-tab-badge" id="badge-online-nodes" style="display:none;">0 在线</span>
       </button>
       <button class="root-tab" data-root-tab="herdr" type="button">
-        <span>⚡ 节点 Harness TUI</span>
+        <span>终端</span>
         <span class="root-tab-badge" id="badge-running-sessions" style="display:none;">0 运行</span>
       </button>
+      <button class="root-tab" data-root-tab="dispatch" type="button"><span>任务</span></button>
     </nav>
 
     <div class="header-right">
@@ -779,7 +872,7 @@ export function renderUniversalPWAHTML(options?: {
 
           <div class="rail-label" style="display:flex;justify-content:space-between;align-items:center;">
             <span>纳管节点矩阵</span>
-            <a href="/login" style="color:var(--soul);text-decoration:none;font-size:10.5px;">+ 纳管</a>
+            <a href="/login" style="color:var(--soul);text-decoration:none;font-size:10.5px;">添加设备</a>
           </div>
           <div class="fleet-list" id="master-fleet-list"></div>
         </aside>
@@ -823,7 +916,7 @@ export function renderUniversalPWAHTML(options?: {
             <select id="herdr-model-select" class="herdr-select mono" style="display:none;"></select>
             <div class="mode-pills" id="herdr-mode-pills">
               <button class="mode-pill active" data-hmode="tui" type="button">TUI PTY</button>
-              <button class="mode-pill" data-hmode="acp" type="button">ACP 流式</button>
+              <button class="mode-pill" data-hmode="acp" type="button">结构化输出</button>
               <button class="mode-pill" data-hmode="cli" type="button">CLI</button>
             </div>
             <input id="herdr-cwd-input" class="herdr-input mono" placeholder="工作目录（留空默认节点目录）" />
@@ -839,6 +932,10 @@ export function renderUniversalPWAHTML(options?: {
             <div class="session-list" id="herdr-session-list">
               <div style="font-size:11.5px;color:var(--term-muted);padding:8px 4px;">暂无会话，点击上方「启动原生会话」。</div>
             </div>
+          </div>
+          <div class="herdr-section" id="handoff-history-section" hidden>
+            <div class="herdr-label">接力记录</div>
+            <div class="session-list" id="handoff-history" style="max-height:180px;"></div>
           </div>
         </aside>
 
@@ -860,9 +957,27 @@ export function renderUniversalPWAHTML(options?: {
               <button class="herdr-btn" id="btn-direct-kb" type="button" title="开启后点击终端可直接按键发送原始 PTY 键码">⌨️ 键盘直输</button>
               <button class="herdr-btn" id="btn-sess-takeover" type="button" title="接管当前会话输入控制权">接管</button>
               <button class="herdr-btn" id="btn-tui-clear" type="button">清屏</button>
+              <button class="herdr-btn" id="btn-sess-handoff" type="button" hidden>跨节点接力</button>
               <button class="herdr-btn danger" id="btn-sess-stop" type="button">停止</button>
             </div>
           </div>
+
+          <dialog class="handoff-dialog" id="handoff-dialog">
+            <form id="handoff-form">
+              <h2>跨节点接力 <span tabindex="0" title="接力使用任务目标与最近输出。请先在目标节点准备项目文件。">ⓘ</span></h2>
+              <label>接力节点<select id="handoff-target" class="herdr-select" required></select></label>
+              <label>执行助手<select id="handoff-agent" class="herdr-select" required></select></label>
+              <label>目标工作目录<input id="handoff-cwd" class="herdr-input mono" required /></label>
+              <label style="display:flex;align-items:center;"><input type="checkbox" id="handoff-sync-git" /> 带上 Git 已跟踪改动 <span tabindex="0" title="目标必须是同一提交下的干净工作区。请先提交或移开源节点的未跟踪文件。">ⓘ</span></label>
+              <label>当前检查点<textarea id="handoff-prompt" class="herdr-input" rows="4" readonly></textarea></label>
+              <label>接力指令（可选）<textarea id="handoff-note" class="herdr-input" rows="2" maxlength="4000"></textarea></label>
+              <p id="handoff-status" role="status" hidden></p>
+              <div style="display:flex;gap:8px;justify-content:flex-end;">
+                <button class="herdr-btn" id="handoff-cancel" type="button">取消</button>
+                <button class="herdr-btn primary" id="handoff-submit" type="submit">启动接力任务</button>
+              </div>
+            </form>
+          </dialog>
 
           <div class="stage-body mode-tui" id="herdr-stage-body">
             <!-- Native Streaming ANSI TUI Pane -->
@@ -928,12 +1043,90 @@ export function renderUniversalPWAHTML(options?: {
         </div>
       </div>
     </section>
+    <section class="view-pane dispatch-pane" id="pane-dispatch">
+      <div class="dispatch-main">
+        <div class="dispatch-heading">
+          <h1>我的任务</h1>
+          <button class="btn" id="dispatch-refresh" type="button">刷新</button>
+        </div>
+        <div id="work-setup" hidden>
+          <p>选一台常开的电脑，随时接收和安排任务。</p>
+          <a class="btn" href="/login?setup=home">设置主控电脑</a>
+        </div>
+        <div id="work-area" hidden>
+            <form id="work-form" class="dispatch-card">
+              <textarea id="work-goal" rows="3" required maxlength="6000" aria-label="任务目标" placeholder="想交给 PiPiBot 做什么？"></textarea>
+              <div id="work-controls">
+                <details id="work-options">
+                  <summary id="work-choice">任务选项</summary>
+                  <label>项目<select id="work-project"></select></label>
+                  <label>执行方式<select id="work-way"></select></label>
+                  <label id="work-ref-label" hidden>沿用项目助手的会话 ID（可选）<input id="work-ref"></label>
+                  <label id="work-host-label">设备<select id="work-host"></select></label>
+                  <details>
+                    <summary>添加项目</summary>
+                    <label>项目名<input id="work-name"></label>
+                    <label>项目所在设备<select id="work-owner"></select></label>
+                    <label>项目文件夹<input id="work-path"></label>
+                    <label>执行助手<select id="work-agent"></select></label>
+                    <label>项目要求（可选）<textarea id="work-rules" rows="2"></textarea></label>
+                    <button type="button" class="btn" id="work-save">保存项目</button>
+                  </details>
+                </details>
+                <button class="btn" id="work-submit">开始任务</button>
+              </div>
+            </form>
+            <div id="work-summary" class="dispatch-card">
+              <h2 id="work-title">最近任务</h2>
+              <div id="work-recent"></div>
+              <div id="work-detail" hidden>
+                <button type="button" id="work-back" class="btn">返回任务列表</button>
+                <div id="work-steps"></div>
+                <form id="work-follow">
+                  <label>补充要求<textarea id="work-prompt" required maxlength="4000"></textarea></label>
+                  <details id="work-extra">
+                    <summary>交给其他设备</summary>
+                    <label>设备<select id="work-next"></select></label>
+                    <label>使用<select id="work-executor"></select></label>
+                    <label id="work-input-label">带上文件<select id="work-input"></select></label>
+                  </details>
+                  <button class="btn">继续任务</button>
+                </form>
+              </div>
+              <p id="work-feedback" role="status" hidden></p>
+            </div>
+        </div>
+        <details id="work-devices">
+          <summary>设备与会话</summary>
+          <div id="work-nodes"></div>
+          <div class="dispatch-columns">
+          <form class="dispatch-card" id="dispatch-form">
+            <h2>派发任务</h2>
+            <label>设备<select id="dispatch-node" required></select></label>
+            <label>执行助手<select id="dispatch-agent" required></select></label>
+            <label>工作目录<input id="dispatch-cwd" autocomplete="off" required /></label>
+            <label>任务目标<textarea id="dispatch-prompt" rows="4" required></textarea></label>
+            <button class="btn" id="dispatch-submit" type="submit">派发任务</button>
+            <p id="dispatch-feedback" role="status" hidden></p>
+          </form>
+          <div class="dispatch-card">
+            <h2>最近会话</h2>
+            <div id="dispatch-sessions"></div>
+            <h2>接力记录</h2>
+            <p id="dispatch-empty">暂无接力记录。</p>
+            <div id="dispatch-history"></div>
+          </div>
+          </div>
+        </details>
+      </div>
+    </section>
   </div>
 
   <!-- Mobile Bottom 2-Tab Bar -->
   <nav class="mobile-bottom-bar" aria-label="移动端主视角">
-    <button class="mobile-tab active" data-root-tab="master" type="button">🧭 主节点总控</button>
-    <button class="mobile-tab" data-root-tab="herdr" type="button">⚡ Harness TUI</button>
+    <button class="mobile-tab active" data-root-tab="master" type="button">对话</button>
+    <button class="mobile-tab" data-root-tab="herdr" type="button">终端</button>
+    <button class="mobile-tab" data-root-tab="dispatch" type="button">任务</button>
   </nav>
 </div>
 
@@ -1168,18 +1361,18 @@ export function renderUniversalPWAHTML(options?: {
     }
 
     async seal(obj) {
-      this.txSeq += 1;
+      const seq = ++this.txSeq;
       const nonce = new Uint8Array(12);
       crypto.getRandomValues(nonce);
       const enc = new TextEncoder();
-      const aad = enc.encode('v1|' + this.sid + '|c2h|' + this.txSeq);
+      const aad = enc.encode('v1|' + this.sid + '|c2h|' + seq);
       const pt = enc.encode(JSON.stringify(obj));
       const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: aad }, this.aesKey, pt);
       const env = {
         type: 'envelope', v: 1, hostId: this.hostId, clientId: this.clientId, sid: this.sid,
-        dir: 'c2h', seq: this.txSeq, nonce: b64uEncode(nonce), ct: b64uEncode(ct),
+        dir: 'c2h', seq, nonce: b64uEncode(nonce), ct: b64uEncode(ct),
       };
-      if (this.txSeq === 1) env.clientPubKey = this.clientPubKeyB64Url;
+      if (!this.rxSeq) env.clientPubKey = this.clientPubKeyB64Url;
       return env;
     }
 
@@ -1434,21 +1627,24 @@ export function renderUniversalPWAHTML(options?: {
 
   let masterPollTimer = null;
   let herdrPollTimer = null;
+  let dispatchPollTimer = null;
 
   // =========================================================================
   // Header & Root Tab Switching
   // =========================================================================
   function syncHeaderStatus() {
-    const isMaster = app.rootTab === 'master';
-    const st = isMaster ? app.primaryStatus : app.herdrStatus;
-    const title = isMaster
+    const isMaster = app.rootTab !== 'herdr';
+    const tasks = app.rootTab === 'dispatch' && app.accountAccessToken;
+    const st = tasks ? (workHome?.isOnline ? {level:'ok',label:'在线'} : {level:'warn',label:workHome ? '离线' : '待设置'})
+      : isMaster ? app.primaryStatus : app.herdrStatus;
+    const title = tasks ? workHome?.name || '我的设备' : isMaster
       ? (app.masterSnapshot.hostName || 'PiPiBot 主节点')
       : ((app.herdrSnapshot.hostName || '节点') + ' · Harness TUI');
-    document.getElementById('header-title').textContent = title;
+    document.getElementById('header-title').textContent = isMaster ? 'PiPiBot' : title;
     document.getElementById('header-dot').className = 'dot ' + (st.level === 'ok' ? 'ok' : st.level === 'err' ? 'err' : '');
-    document.getElementById('header-sub').textContent = isMaster ? ('主节点全局总控 · ' + st.label) : ('Ovis/Herdr 原生流式 · ' + st.label);
+    document.getElementById('header-sub').textContent = isMaster ? title : st.label;
     const badge = document.getElementById('transport-badge');
-    badge.textContent = st.label;
+    badge.textContent = !tasks && st.level === 'ok' ? '已连接' : st.label;
     document.getElementById('btn-status-sheet').className = 'pill-btn ' + (st.level === 'ok' ? 'ok' : '');
 
     const onlineCount = app.accountDevices.filter((d) => d.isOnline).length;
@@ -1465,22 +1661,381 @@ export function renderUniversalPWAHTML(options?: {
     }
   }
 
-  function setRootTab(tab) {
+  function setRootTab(tab, connect = true) {
     app.rootTab = tab;
     document.querySelectorAll('[data-root-tab]').forEach((el) => {
       el.classList.toggle('active', el.dataset.rootTab === tab);
     });
     document.getElementById('pane-master').classList.toggle('active', tab === 'master');
     document.getElementById('pane-herdr').classList.toggle('active', tab === 'herdr');
+    document.getElementById('pane-dispatch').classList.toggle('active', tab === 'dispatch');
     syncHeaderStatus();
-    if (tab === 'herdr') {
+    if (tab === 'herdr' && connect) {
       ensureHerdrConnected();
+    }
+    clearInterval(dispatchPollTimer);
+    if (tab === 'dispatch') {
+      void refreshDispatch();
+      dispatchPollTimer = setInterval(() => { if (!document.hidden) void refreshDispatch(true); }, 8000);
     }
   }
 
   document.querySelectorAll('[data-root-tab]').forEach((el) => {
     el.onclick = () => setRootTab(el.dataset.rootTab);
   });
+
+  const dispatchNode = document.getElementById('dispatch-node');
+  const dispatchAgent = document.getElementById('dispatch-agent');
+  const dispatchCwd = document.getElementById('dispatch-cwd');
+  const dispatchPrompt = document.getElementById('dispatch-prompt');
+  const dispatchSubmit = document.getElementById('dispatch-submit');
+  const dispatchFeedback = document.getElementById('dispatch-feedback');
+
+
+  const workEl = (key) => document.getElementById('work-' + key);
+  const workLabels = { interactive:'终端交互中', terminal_review:'待确认终端结果', waiting:'等待设备', queued:'已排队', approval:'待批准', transferring:'传输中',
+    running:'运行中', edge_running:'设备执行中', failed:'失败', done:'步骤完成', review:'待验收',
+    accepted:'已验收', cancelled:'已取消', interrupted:'已中断', stop_unconfirmed:'停止未确认' };
+  const workErrors = { workspace_busy:'正在等待工作区空闲', invalid_session:'请核对项目和会话 ID',
+    interactive_unavailable:'此设备不支持交互终端', request_unconfirmed:'未收到回执，请先刷新任务列表', device_offline:'设备离线', source_offline:'来源设备离线', no_matching_device:'没有符合要求的设备',
+    output_missing:'缺少产物', checksum_mismatch:'文件校验失败', workspace_not_found:'工作目录不存在',
+    approval_required:'需要批准', invalid_project:'请检查项目名、目录与助手', peer_unreachable:'设备暂时不可达' };
+  let workHome, workID = '', updatingWork = false;
+  function workFeedback(value) {
+    workEl('feedback').hidden = !value;
+    workEl('feedback').textContent = value;
+  }
+  async function workRequest(action, fields) {
+    if (!workHome?.isOnline) throw new Error('主控离线');
+    const t = new E2EERelayTransport({hostId:workHome.hostId, hostPubKey:workHome.hostPubKey, deviceToken:app.accountAccessToken});
+    try {
+      await t.connect();
+      const reply = await t.request('POST', '/api/work/' + action, fields);
+      if (reply?.error) throw new Error(workErrors[reply.error] || reply.error);
+      if (!reply?.id && !reply?.tasks) throw new Error('请检查主控版本');
+      return reply;
+    } finally { t.close(); }
+  }
+  function workOptions(key, options) {
+    const el = workEl(key), old = el.value;
+    el.replaceChildren(...options.map(([label, value]) => new Option(label, value)));
+    if (options.some(([,value]) => value === old)) el.value = old;
+  }
+  function workRoute() {
+    const mode = workEl('way').value;
+    const project = !!workEl('project').value;
+    workEl('host-label').hidden = mode.startsWith('flow:') || (project && !mode.startsWith('tool:'));
+    workEl('ref-label').hidden = !project || (mode !== '' && mode !== 'mode:tui');
+    const choices = app.accountDevices.filter((d) => d.runtime && (mode.startsWith('tool:') ?
+      d.runtime?.tools.includes(mode.slice(5)) : d.handoffHarnesses?.some((h) =>
+        mode === 'mode:tui' ? h.supportedModes.includes('tui') : !mode || mode === 'agent:' + h.id)));
+    workOptions('host', [['自动选择',''], ...choices.map((d) => [d.name, d.hostId])]);
+    workEl('choice').textContent = ['project','way','host'].filter((k) => workEl(k).value && !workEl(k).parentNode.hidden)
+      .map((k) => workEl(k).selectedOptions[0].textContent).join(' · ') || '任务选项';
+  }
+  workEl('way').onchange = workEl('host').onchange = workRoute;
+  workEl('project').onchange = () => { workEl('ref').value = ''; workRoute(); };
+  workEl('owner').onchange = () => {
+    const node = app.accountDevices.find((n) => n.hostId === workEl('owner').value);
+    workEl('path').value = node?.workspacePath || '';
+    workOptions('agent', (node?.handoffHarnesses || []).map((h) => [h.name,h.id]));
+  };
+  function workButton(title, action) {
+    const b = document.createElement('button');
+    b.className = 'dispatch-job';
+    b.type = 'button';
+    b.textContent = title;
+    b.onclick = action;
+    return b;
+  }
+  function workDetail(task) {
+    const firstOpen = workEl('detail').hidden || workID !== task.id;
+    if (!firstOpen && workEl('steps').dataset.updated === task.updatedAt) return;
+    workEl('steps').dataset.updated = task.updatedAt;
+    workID = task.id;
+    if (firstOpen) document.getElementById('pane-dispatch').scrollTop = 0;
+    workEl('recent').hidden = true;
+    workEl('detail').hidden = false;
+    const el = workEl('steps');
+    const expanded = new Set([...el.querySelectorAll('details[open]')].map((d) => d.id));
+    el.replaceChildren();
+    const line = (value, tag='p', target=el) => {
+      const row = document.createElement(tag);
+      row.textContent = value;
+      target.append(row);
+    };
+    line(task.goal, 'h3');
+    line([task.project?.name,workLabels[task.status]].filter(Boolean).join(' · '));
+    function primary(title, handler) {
+      const button = workButton(title, handler);
+      button.className = 'btn primary';
+      el.append(button);
+    }
+    for (const step of task.steps) {
+      const tool = step.label || step.tool;
+      const device = step.hostName || '设备';
+      if (step.prompt) line(step.prompt);
+      if (step.hostName) line([device, tool || (step.status === 'approval' && step.agent), task.steps.length > 1 && step.status !== task.status && workLabels[step.status]].filter(Boolean).join(' · '),'strong');
+      if (step.error) line(workErrors[step.error] || step.error);
+      if (step.artifact) line(step.artifact.name);
+      if (step.result && !step.tool) line(step.result);
+      const openSession = () => openDispatchSession(step.node,step.sessionId);
+      if (step.status === 'interactive') primary('打开交互终端',openSession);
+      if (step.sessionId || step.transport) {
+        const info = document.createElement('details');
+        info.id = 'info-' + step.id;
+        info.open = expanded.has(info.id);
+        line('执行详情','summary',info);
+        line([step.agent, step.tool, step.transport, step.cwd].filter(Boolean).join(' · '),'p',info);
+        if (step.usage) line('输入 ' + step.usage.input + ' · 输出 ' + step.usage.output + ' tokens' +
+          (step.usage.cached === undefined ? '' : ' · 缓存读取 ' + step.usage.cached),'p',info);
+        if (step.artifact) line(step.artifact.bytes + ' B · SHA-256 ' + step.artifact.sha256,'p',info);
+        if (step.tool && step.result) line(step.result,'pre',info);
+        if (step.sessionId && step.status !== 'interactive') info.append(workButton('打开原会话', openSession));
+        el.append(info);
+      }
+      if (step.status === 'terminal_review') primary('确认终端结果', () => workAct('finish',{stepId:step.id}));
+      if (step.status === 'approval') primary('允许执行', () => workAct('approve',{stepId:step.id}));
+      if (task.status !== 'cancelled' && ['interrupted','failed'].includes(step.status))
+        primary('重试此步骤', () => workAct('retry',{stepId:step.id}));
+    }
+    if (task.status === 'review') primary('确认完成', () => workAct('accept'));
+    else if (!['accepted','cancelled'].includes(task.status)) el.append(workButton('取消任务', () => workAct('cancel')));
+    workEl('follow').hidden = !['accepted','review'].includes(task.status);
+    if (!workEl('follow').hidden) {
+      workEl('extra').open = false;
+      workOptions('next', [['原任务',''], ...app.accountDevices.filter((d) => d.runtime && (d.handoffHarnesses?.length || d.runtime.tools.length)).map((d) => [d.name,d.hostId])]);
+      workEl('next').value = '';
+      workEl('next').onchange();
+      const files = task.steps.filter((s) => s.artifact);
+      workEl('input-label').hidden = !files.length;
+      workOptions('input', [['不传文件',''], ...files.map((s) => [s.artifact.name,s.id])]);
+      workEl('input').value = '';
+    }
+  }
+
+  async function refreshWork() {
+    if (updatingWork || app.rootTab !== 'dispatch') return;
+    const homes = app.accountDevices.filter((n) => n.runtime?.role === 'home');
+    workHome = homes.find((d) => d.hostId === app.primaryHostId) || homes[0];
+    syncHeaderStatus();
+    workEl('setup').hidden = !!workHome;
+    workEl('devices').hidden = !app.accountDevices.length;
+    workEl('area').hidden = !workHome;
+    if (!workHome) return;
+    workEl('submit').disabled = !workHome.isOnline;
+    if (workHome.isOnline && workEl('feedback').textContent === '主控离线') workFeedback('');
+    workEl('nodes').replaceChildren(...app.accountDevices.map((d) => {
+      const row = document.createElement('p');
+      row.textContent = [d.name, d.isOnline ? '在线' : '离线', d.runtime?.role, d.runtime?.arch,
+        d.runtime?.version, ...(d.runtime?.tags || []), ...(d.runtime?.tools || [])].filter(Boolean).join(' · ');
+      return row;
+    }));
+    const participants = app.accountDevices.filter((d) => d.runtime && d.handoffHarnesses?.length);
+    workOptions('owner',participants.map((d) => [d.name,d.hostId]));
+    if (!workEl('agent').options.length) workEl('owner').onchange();
+    try {
+      const id = workID;
+      if (id) {
+        const task = await workRequest('task',{id});
+        if (id === workID && !updatingWork) workDetail(task);
+        return;
+      }
+      const overview = await workRequest('overview',{});
+      if (workID || updatingWork) return;
+      workOptions('project',[['不指定',''], ...overview.projects.map((p) => [p.name,p.id])]);
+      const tools = [...new Set(app.accountDevices.flatMap((d) => d.runtime?.tools || []))];
+      const agents = new Map(participants.flatMap((d) => d.handoffHarnesses.map((h) => [h.id,h.name])));
+      workOptions('way',[['自动选择',''], ['交互终端','mode:tui'], ...[...agents].map(([id,name]) => [name,'agent:'+id]),
+        ...overview.workflows.map((w) => [w,'flow:'+w]), ...tools.map((t) => [t,'tool:'+t])]);
+      workRoute();
+      workEl('detail').hidden = true;
+      workEl('recent').hidden = false;
+      workEl('recent').replaceChildren(...overview.tasks.map((item) => {
+        const row = workButton(item.goal, () => { workID = item.id; workEl('prompt').value = ''; void refreshWork(); });
+        const status = document.createElement('small');
+        status.textContent = [item.project,workLabels[item.status]].filter(Boolean).join(' · ');
+        if (['review','approval','failed','terminal_review'].includes(item.status)) status.className = 'attention';
+        row.append(status);
+        return row;
+      }));
+    } catch (error) { workFeedback(error.message); }
+  }
+  async function workAct(action, fields = {}) {
+    if (updatingWork) return;
+    updatingWork = true;
+    workFeedback('');
+    try {
+      const reply = await workRequest(action, {id:workID, ...fields});
+      if (action === 'project') {
+        updatingWork = false;
+        workID = '';
+        await refreshWork();
+        workEl('project').value = reply.id;
+        workEl('ref').value = '';
+        workRoute();
+        workEl('save').closest('details').open = false;
+        workEl('options').open = false;
+      } else {
+        workDetail(reply);
+        if (action === 'create') {
+          workEl('goal').value = ''; workEl('ref').value = ''; workEl('options').open = false;
+          workEl('way').value = ''; workEl('host').value = '';
+        }
+        workEl('prompt').value = '';
+      }
+    } catch (error) { workFeedback(error.message); }
+    finally { updatingWork = false; }
+  }
+  workEl('form').onsubmit = (e) => {
+    e.preventDefault();
+    const route = workEl('way').value;
+    workAct('create',{ goal:workEl('goal').value, projectId:workEl('project').value,
+      hostId:workEl('host-label').hidden ? '' : workEl('host').value,
+      session:workEl('ref-label').hidden ? '' : workEl('ref').value.trim(),
+      mode:route === 'mode:tui' ? 'tui' : '', agent:route.startsWith('agent:') ? route.slice(6) : '',
+      tool:route.startsWith('tool:') ? route.slice(5) : '', workflow:route.startsWith('flow:') ? route.slice(5) : '' });
+  };
+  workEl('save').onclick = () => workAct('project', {name:workEl('name').value, cwd:workEl('path').value,
+    hostId:workEl('owner').value, agent:workEl('agent').value, instructions:workEl('rules').value});
+  workEl('back').onclick = () => {
+    workID = ''; workFeedback('');
+    workEl('detail').hidden = true;
+    document.getElementById('pane-dispatch').scrollTop = 0;
+    void refreshWork();
+  };
+  workEl('next').onchange = () => {
+    const device = app.accountDevices.find((d) => d.hostId === workEl('next').value);
+    workOptions('executor', device ? [
+      ...(device.handoffHarnesses || []).map((a) => [a.name,'agent:'+a.id]),
+      ...device.runtime.tools.map((t) => [t,'tool:'+t]),
+    ] : [['原助手','']]);
+  };
+  workEl('follow').onsubmit = (e) => {
+    e.preventDefault();
+    const fields = {prompt:workEl('prompt').value};
+    if (workEl('extra').open) {
+      const route = workEl('executor').value;
+      fields.hostId = workEl('next').value;
+      fields.inputId = workEl('input').value;
+      if (route) fields[route.split(':')[0]] = route.split(':')[1];
+    }
+    workAct('continue', fields);
+  };
+
+  function dispatchStatus(message) {
+    dispatchFeedback.textContent = message;
+    dispatchFeedback.hidden = !message;
+  }
+
+  function selectDispatchNode() {
+    const node = app.accountDevices.find((device) => device.hostId === dispatchNode.value);
+    dispatchAgent.replaceChildren(...(node?.handoffHarnesses || []).map((harness) => new Option(harness.name, harness.id)));
+    dispatchCwd.value = node?.workspacePath || '';
+    dispatchSubmit.disabled = !node?.isOnline || !dispatchAgent.options.length;
+    void refreshDispatchSessions(node);
+  }
+
+  async function refreshDispatchSessions(node) {
+    const list = document.getElementById('dispatch-sessions');
+    list.textContent = node?.isOnline ? '正在读取会话…' : '选择在线节点查看会话。';
+    if (!node?.isOnline) return;
+    const transport = new E2EERelayTransport({ hostId: node.hostId, hostPubKey: node.hostPubKey, deviceToken: app.accountAccessToken });
+    try {
+      await transport.connect();
+      const data = await transport.request('GET', '/api/agents');
+      if (dispatchNode.value !== node.hostId) return;
+      const sessions = (data?.sessions || []).slice(-6).reverse();
+      if (!sessions.length) { list.textContent = '此节点暂无会话。'; return; }
+      list.replaceChildren(...sessions.map((session) => {
+        const button = document.createElement('button');
+        button.className = 'dispatch-job';
+        button.type = 'button';
+        const status = session.status === 'running' ? '运行中'
+          : session.interrupted ? '已中断' : session.exitCode === 0 ? '已完成' : '失败';
+        button.textContent = status + ' · ' + (session.taskTitle || session.agent);
+        button.onclick = () => openDispatchSession(node.hostId, session.id);
+        return button;
+      }));
+    } catch {
+      if (dispatchNode.value === node.hostId) list.textContent = '暂时无法读取节点会话。';
+    } finally {
+      transport.close();
+    }
+  }
+
+  dispatchNode.onchange = selectDispatchNode;
+  document.getElementById('dispatch-refresh').onclick = () => refreshDispatch();
+
+  async function refreshDispatch(background = false) {
+    if (!app.accountAccessToken) {
+      dispatchSubmit.disabled = true;
+      dispatchStatus('请先登录 PiPiBot 账号。');
+      return;
+    }
+    try {
+      const response = await fetch('/api/devices', { headers: { Authorization: 'Bearer ' + app.accountAccessToken } });
+      if (!response.ok) throw new Error('device_directory_unavailable');
+      app.accountDevices = (await response.json()).devices || [];
+      void refreshWork();
+      if (background && !workEl('devices').open) return;
+      const nodes = app.accountDevices.filter((node) => node.handoffHarnesses?.length);
+      const previous = { node: dispatchNode.value, agent: dispatchAgent.value, cwd: dispatchCwd.value };
+      const options = nodes.map((node) => {
+        const option = new Option(node.name + (node.isOnline ? '' : ' · 离线'), node.hostId);
+        option.disabled = !node.isOnline;
+        return option;
+      });
+      dispatchNode.replaceChildren(...options);
+      if (nodes.some((node) => node.hostId === previous.node && node.isOnline)) dispatchNode.value = previous.node;
+      else dispatchNode.value = nodes.find((node) => node.isOnline)?.hostId || '';
+      selectDispatchNode();
+      if (dispatchNode.value === previous.node && previous.node) {
+        if ([...dispatchAgent.options].some((option) => option.value === previous.agent)) dispatchAgent.value = previous.agent;
+        dispatchCwd.value = previous.cwd;
+      }
+      dispatchStatus(dispatchNode.value ? '' : '暂无在线 CLI 节点。');
+      await refreshHandoffHistory();
+    } catch {
+      dispatchStatus('暂时无法读取节点，请刷新状态。');
+    }
+  }
+
+  document.getElementById('dispatch-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const node = app.accountDevices.find((device) => device.hostId === dispatchNode.value);
+    const agent = dispatchAgent.value;
+    const cwd = dispatchCwd.value.trim();
+    const prompt = dispatchPrompt.value.trim();
+    if (!node?.isOnline || !agent || !cwd || !prompt) return;
+    const transport = new E2EERelayTransport({ hostId: node.hostId, hostPubKey: node.hostPubKey, deviceToken: app.accountAccessToken });
+    dispatchSubmit.disabled = true;
+    dispatchStatus('正在派发…');
+    try {
+      await transport.connect();
+      const result = await transport.request('POST', '/api/agents/run', { agent, mode: 'cli', cwd, prompt, waitMs: 250 });
+      if (!result?.ok || !result.session || result.session.exitCode === 127) {
+        dispatchStatus(result?.error === 'workspace_not_found' ? '目标工作目录不存在。' : '目标节点未能启动会话。');
+        return;
+      }
+      dispatchPrompt.value = '';
+      dispatchStatus('');
+      await openDispatchSession(node.hostId, result.session.id);
+    } catch (error) {
+      dispatchStatus('派发请求未确认，请先查看节点会话。');
+    } finally {
+      transport.close();
+      dispatchSubmit.disabled = false;
+    }
+  };
+
+  async function openDispatchSession(hostId, sessionId) {
+    const query = new URLSearchParams({ node: hostId });
+    if (sessionId) query.set('session', sessionId);
+    history.replaceState({}, '', '/app?' + query.toString());
+    setRootTab('herdr', false);
+    await connectHerdrNode(hostId, sessionId);
+  }
 
   document.getElementById('btn-theme-toggle').onclick = () => {
     const cur = document.documentElement.getAttribute('data-theme');
@@ -1517,7 +2072,7 @@ export function renderUniversalPWAHTML(options?: {
           <div class="fleet-node-caps">\${esc(caps)}</div>
           <div class="fleet-node-actions">
             <span style="font-size:10.5px;color:var(--ink-3);">\${d.isOnline ? '在线可直连' : '离线'}</span>
-            <button class="btn xs \${d.isOnline ? 'soul' : ''}" data-open-tui="\${esc(d.hostId)}" type="button">⚡ Harness TUI →</button>
+            <button class="btn xs \${d.isOnline ? 'soul' : ''}" data-open-tui="\${esc(d.hostId)}" type="button">终端 →</button>
           </div>
         </div>
       \`;
@@ -1573,7 +2128,7 @@ export function renderUniversalPWAHTML(options?: {
         contentEl.innerHTML = \`
           <div class="welcome-hero">
             <div style="font-size:19px;font-weight:760;letter-spacing:-0.025em;">主节点全局总控台</div>
-            <div class="sub">在这里用自然语言掌管整个数字团队与所有在线机器；需要直接进某台机器操作原生 Agent Harness TUI 或无头浏览器时，点左侧节点的「⚡ Harness TUI →」或顶部切换标签即可。</div>
+            <div class="sub">在这里用自然语言掌管整个数字团队与所有在线机器；需要直接进某台机器操作原生 Agent Harness TUI 或无头浏览器时，点左侧节点的「终端 →」或顶部切换标签即可。</div>
             <div class="starter-grid">
               <button class="starter-btn" data-mprompt="汇报所有在线节点状态、正在运行的任务和待处理审批"><strong>🧭 全局集群巡检</strong><span>汇总全部机器与任务进展</span></button>
               <button class="starter-btn" data-mprompt="帮我整理今天最重要的 3 件事和项目优先级"><strong>📋 今日行动简报</strong><span>主节点管家全局统筹</span></button>
@@ -1775,6 +2330,17 @@ export function renderUniversalPWAHTML(options?: {
     const clean = (text || '').trim();
     if (!clean || !app.primaryTransport) return;
     const input = document.getElementById('master-chat-input');
+    const home = app.accountDevices.find((d) => d.runtime?.role === 'home' && d.hostId === app.primaryHostId);
+    if (home && !app.masterSelectedBotId) {
+      workHome = home;
+      workID = '';
+      workEl('goal').value = clean;
+      for (const control of ['way', 'host', 'project', 'ref']) workEl(control).value = '';
+      setRootTab('dispatch');
+      await workAct('create', {goal:clean});
+      if (!workEl('goal').value) input.value = '';
+      return;
+    }
     input.value = '';
     input.style.height = '36px';
     app.masterSnapshot.messages.push({ role: 'user', content: clean });
@@ -1844,10 +2410,18 @@ export function renderUniversalPWAHTML(options?: {
     const hSel = document.getElementById('herdr-harness-select');
     const mSel = document.getElementById('herdr-model-select');
     const found = (app.herdrSnapshot.harnesses || []).find((h) => h.id === hSel.value);
+    const modes = found?.supportedModes || (found ? ['cli'] : ['tui']);
+    if (!modes.includes(app.herdrMode)) app.herdrMode = modes.includes('tui') ? 'tui' : 'cli';
+    document.querySelectorAll('#herdr-mode-pills [data-hmode]').forEach((button) => {
+      button.disabled = !modes.includes(button.dataset.hmode);
+      button.classList.toggle('active', button.dataset.hmode === app.herdrMode);
+    });
     if (found && Array.isArray(found.models) && found.models.length) {
       mSel.style.display = 'block';
-      mSel.innerHTML = found.models.map((m) => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
-      if (found.defaultModel && found.models.includes(found.defaultModel)) mSel.value = found.defaultModel;
+      const defaultLabel = found.defaultModel ? '默认模型 · ' + found.defaultModel : '使用默认模型';
+      mSel.innerHTML = '<option value="">' + esc(defaultLabel) + '</option>' +
+        found.models.filter((m) => m !== found.defaultModel && !m.startsWith('('))
+          .map((m) => '<option value="' + esc(m) + '">' + esc(m) + '</option>').join('');
     } else {
       mSel.style.display = 'none';
       mSel.innerHTML = '';
@@ -1879,10 +2453,10 @@ export function renderUniversalPWAHTML(options?: {
         <button class="session-item \${isAct ? 'active' : ''}" data-pick-sess="\${esc(s.id)}" type="button">
           <div class="session-item-top">
             <span class="dot \${isRun ? 'ok pulse' : ''}"></span>
-            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;">\${esc(s.agent)}</span>
+            <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;">\${esc(s.taskTitle || s.agent)}</span>
           </div>
           <div class="session-item-meta">
-            <span>\${esc((s.mode || 'tui').toUpperCase())}</span>
+            <span>\${esc(s.agent || (s.mode || 'tui').toUpperCase())}</span>
             <span>·</span>
             <span>\${isRun ? 'LIVE' : ('exit ' + (s.exitCode ?? 0))}</span>
           </div>
@@ -1900,6 +2474,9 @@ export function renderUniversalPWAHTML(options?: {
     const sess = (app.herdrSnapshot.sessions || []).find((s) => s.id === app.activeSessionId);
     const pill = document.getElementById('stage-live-pill');
     const title = document.getElementById('stage-session-title');
+    const handoff = document.getElementById('btn-sess-handoff');
+    handoff.hidden = !sess?.canHandoff || !sess.handoffDurable || !app.accountAccessToken;
+    handoff.disabled = false;
     if (!sess) {
       pill.className = 'live-pill idle';
       pill.innerHTML = '<span class="dot"></span><span>待命</span>';
@@ -1910,7 +2487,7 @@ export function renderUniversalPWAHTML(options?: {
     pill.className = 'live-pill ' + (isRun ? '' : 'idle');
     pill.innerHTML = isRun
       ? '<span class="dot ok pulse"></span><span>LIVE · 流式</span>'
-      : '<span class="dot"></span><span>已结束 · exit=' + esc(sess.exitCode ?? 0) + '</span>';
+      : '<span class="dot"></span><span>' + (sess.interrupted ? '已中断' : '已结束 · exit=' + esc(sess.exitCode ?? 0)) + '</span>';
     title.textContent = sess.agent + (sess.cwd ? ('  —  ' + sess.cwd) : '');
   }
 
@@ -1976,7 +2553,7 @@ export function renderUniversalPWAHTML(options?: {
     const promptInput = document.getElementById('herdr-prompt-input');
     const prompt = promptOverride !== undefined ? promptOverride : promptInput.value.trim();
     if (!prompt && app.herdrMode !== 'tui' && agent !== 'shell') {
-      showToast('ACP / CLI 模式请输入初始任务，或切换至 TUI PTY 直接进入');
+      showToast('请先输入任务，或选择交互终端');
       promptInput.focus();
       return;
     }
@@ -2010,6 +2587,162 @@ export function renderUniversalPWAHTML(options?: {
   document.getElementById('herdr-prompt-input').addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); launchHerdrSession(); }
   });
+
+  const handoffDialog = document.getElementById('handoff-dialog');
+  const handoffTarget = document.getElementById('handoff-target');
+  const handoffAgent = document.getElementById('handoff-agent');
+  const handoffCwd = document.getElementById('handoff-cwd');
+  const handoffPrompt = document.getElementById('handoff-prompt');
+  const handoffNote = document.getElementById('handoff-note');
+  const handoffSyncGit = document.getElementById('handoff-sync-git');
+  const handoffSubmit = document.getElementById('handoff-submit');
+  const handoffCancel = document.getElementById('handoff-cancel');
+  const handoffStatus = document.getElementById('handoff-status');
+  let handoffSource;
+
+  function setHandoffStatus(message) {
+    handoffStatus.textContent = message;
+    handoffStatus.hidden = !message;
+  }
+
+  function renderHandoffHistory(handoffs) {
+    const history = document.getElementById('handoff-history');
+    const statuses = {
+      waiting: '等待源节点提交检查点', queued: '等待目标节点', running: '接力中',
+      completed: '已完成', failed: '失败', interrupted: '已中断',
+    };
+    const errors = {
+      workspace_not_found: '目标工作目录不存在', harness_unavailable: '目标节点的 Harness 不可用',
+      handoff_authentication_failed: '节点认证失败', session_start_failed: '目标节点无法启动会话',
+      agent_exit: '目标 Agent 执行失败',
+      source_has_untracked_files: '源工作区包含未跟踪文件',
+      source_git_checkpoint_unavailable: '无法读取 Git 检查点或补丁超出上限',
+      target_git_head_mismatch: '目标 Git 提交与源节点不同',
+      target_workspace_dirty: '目标 Git 工作区有未提交改动',
+      target_git_checkpoint_failed: '无法在目标目录恢复 Git 补丁',
+    };
+    const pending = (app.herdrSnapshot.sessions || []).filter((session) =>
+      session.nextHandoffId && !handoffs.some((handoff) => handoff.id === session.nextHandoffId)
+    ).map((session) => ({
+      id: session.nextHandoffId, taskId: session.taskId, sourceHostId: app.herdrHostId,
+      sourceSessionId: session.id, status: 'waiting',
+    }));
+    const items = [...pending, ...handoffs].slice(0, 12);
+    document.getElementById('handoff-history-section').hidden = !items.length;
+    function rowFor(handoff, className) {
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = className;
+      const target = app.accountDevices.find((device) => device.hostId === handoff.targetHostId);
+      const error = errors[handoff.error];
+      row.textContent = [
+        statuses[handoff.status], target?.name, handoff.agent, error || handoff.taskId?.slice(0, 8),
+      ].filter(Boolean).join(' · ');
+      const retry = handoff.status === 'failed' || handoff.status === 'interrupted';
+      const hostId = retry ? handoff.sourceHostId : handoff.targetHostId;
+      const sessionId = retry ? handoff.sourceSessionId : handoff.sessionId;
+      row.disabled = !hostId || !sessionId;
+      row.onclick = async () => {
+        await openDispatchSession(hostId, sessionId);
+        if (retry) document.getElementById('btn-sess-handoff').click();
+      };
+      return row;
+    }
+    history.replaceChildren(...items.map((handoff) => rowFor(handoff, 'session-item')));
+    document.getElementById('dispatch-empty').hidden = items.length > 0;
+    document.getElementById('dispatch-history').replaceChildren(...items.map((handoff) => rowFor(handoff, 'dispatch-job')));
+  }
+
+  async function refreshHandoffHistory() {
+    if (!IS_RELAY_MODE || !app.accountAccessToken) return;
+    try {
+      const response = await fetch('/api/devices/handoffs', {
+        headers: { Authorization: 'Bearer ' + app.accountAccessToken },
+      });
+      if (response.ok) renderHandoffHistory((await response.json()).handoffs || []);
+    } catch {}
+  }
+
+  handoffTarget.onchange = () => {
+    const target = app.accountDevices.find((device) => device.hostId === handoffTarget.value);
+    const agents = target?.handoffHarnesses || [];
+    handoffCwd.value = target?.workspacePath || '';
+    handoffAgent.replaceChildren(...agents.map((agent) => {
+      const option = new Option(agent.name, agent.id);
+      option.dataset.mode = agent.supportedModes.includes(handoffSource.mode) ? handoffSource.mode : 'cli';
+      return option;
+    }));
+    if (agents.some((agent) => agent.id === handoffSource.agent)) handoffAgent.value = handoffSource.agent;
+    handoffSubmit.disabled = !agents.length;
+  };
+  handoffCancel.onclick = () => handoffDialog.close();
+  handoffDialog.oncancel = (event) => {
+    if (handoffCancel.disabled) event.preventDefault();
+  };
+
+  document.getElementById('btn-sess-handoff').onclick = async () => {
+    const transport = app.herdrTransport;
+    const sessionId = app.activeSessionId;
+    const sourceHostId = app.herdrHostId;
+    if (!transport || !sessionId) return;
+    try {
+      const [profile, checkpoint] = await Promise.all([
+        fetch('/api/devices', { headers: { Authorization: 'Bearer ' + app.accountAccessToken } }).then((response) => response.json()),
+        transport.request('GET', '/api/agents/' + sessionId + '/handoff'),
+      ]);
+      if (!checkpoint?.ok) { showToast('暂时无法读取检查点'); return; }
+      app.accountDevices = profile.devices || app.accountDevices;
+      const nodes = app.accountDevices.filter((device) =>
+        device.hostId !== sourceHostId && device.handoffHarnesses?.length
+      );
+      if (!nodes.length) { showToast('请先纳管另一台支持接力的 CLI 节点'); return; }
+      handoffSource = { transport, sessionId, agent: checkpoint.agent, mode: checkpoint.mode };
+      handoffTarget.replaceChildren(new Option('选择目标节点', ''), ...nodes.map((device) =>
+        new Option(device.name + (device.isOnline ? '' : ' · 离线'), device.hostId)
+      ));
+      handoffTarget.onchange();
+      handoffNote.value = '';
+      handoffSyncGit.checked = false;
+      handoffPrompt.value = [checkpoint.prompt, checkpoint.recentOutput].filter(Boolean).join('\\n\\n');
+      handoffSubmit.textContent = checkpoint.running ? '本轮结束后接力' : '安排接力';
+      setHandoffStatus('');
+      handoffDialog.showModal();
+    } catch (error) {
+      showToast('读取检查点失败：' + error.message);
+    }
+  };
+
+  document.getElementById('handoff-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const agent = handoffAgent.value;
+    const targetHostId = handoffTarget.value;
+    const mode = handoffAgent.selectedOptions[0]?.dataset.mode;
+    const cwd = handoffCwd.value.trim();
+    const note = handoffNote.value.trim();
+    if (!handoffSource || !targetHostId || !agent || !mode || !cwd) return;
+    const { transport, sessionId } = handoffSource;
+    handoffSubmit.disabled = true;
+    handoffCancel.disabled = true;
+    handoffTarget.disabled = true;
+    try {
+      const result = await transport.request('POST', '/api/agents/' + sessionId + '/handoff', {
+        targetHostId, agent, mode, cwd, note, syncGit: handoffSyncGit.checked,
+      });
+      if (!result?.ok) {
+        setHandoffStatus(result?.error === 'handoff_already_planned' ? '此会话已有接力安排' : '保存失败，请检查节点连接后重试。');
+        return;
+      }
+      handoffDialog.close();
+      showToast(result.waitingForCheckpoint ? '已安排本轮结束后接力' : '已保存接力任务');
+      await refreshHerdrSnapshot();
+    } catch (error) {
+      setHandoffStatus('请求未确认：' + error.message);
+    } finally {
+      handoffSubmit.disabled = false;
+      handoffCancel.disabled = false;
+      handoffTarget.disabled = false;
+    }
+  };
 
   async function sendTuiRaw(rawStr) {
     if (!app.activeSessionId || !app.herdrTransport) return;
@@ -2341,9 +3074,12 @@ export function renderUniversalPWAHTML(options?: {
   }
 
   async function refreshHerdrSnapshot() {
-    if (!app.herdrTransport) return;
+    void refreshHandoffHistory();
+    const transport = app.herdrTransport;
+    if (!transport) return;
     try {
-      const data = await app.herdrTransport.request('GET', '/api/v1/mobile/snapshot');
+      const data = await transport.request('GET', '/api/v1/mobile/snapshot');
+      if (transport !== app.herdrTransport) return;
       if (data && !data.error) {
         app.herdrSnapshot = {
           hostName: data.hostName || app.herdrSnapshot.hostName,
@@ -2368,7 +3104,7 @@ export function renderUniversalPWAHTML(options?: {
     } catch {}
   }
 
-  async function connectHerdrNode(hostId) {
+  async function connectHerdrNode(hostId, sessionId) {
     if (!hostId) return;
     const dev = app.accountDevices.find((d) => d.hostId === hostId);
     if (!dev) return;
@@ -2377,19 +3113,23 @@ export function renderUniversalPWAHTML(options?: {
       app.herdrTransport.close();
     }
     app.herdrHostId = hostId;
-    app.activeSessionId = '';
+    app.activeSessionId = sessionId || '';
+    app.herdrSnapshot = { hostName: dev.name, workspacePath: dev.workspacePath || '', harnesses: [], sessions: [] };
     app.sessionBuffers.clear();
+    renderHerdrSessions();
+    scheduleRenderTuiViewport();
     app.browser = { running: false, url: '', title: '', width: 1280, height: 800, tabs: [], lastFrame: '' };
     renderBrowserState();
     populateHerdrNodeSelect();
     document.getElementById('herdr-conn-badge').textContent = '连接中…';
 
-    if (hostId === app.primaryHostId && app.primaryTransport) {
+    if (hostId === app.primaryHostId && app.primaryTransport && app.primaryTransport.mode !== 'connecting') {
       app.herdrTransport = app.primaryTransport;
       app.herdrTransport.onStream = handleHerdrStream;
       app.herdrStatus = { ...app.primaryStatus };
       document.getElementById('herdr-conn-badge').textContent = app.herdrStatus.label;
       await refreshHerdrSnapshot();
+      if (sessionId) await attachHerdrSession(sessionId);
       herdrPollTimer = setInterval(refreshHerdrSnapshot, 8000);
       syncHeaderStatus();
       return;
@@ -2413,6 +3153,7 @@ export function renderUniversalPWAHTML(options?: {
     try {
       await t.connect();
       await refreshHerdrSnapshot();
+      if (sessionId) await attachHerdrSession(sessionId);
       herdrPollTimer = setInterval(refreshHerdrSnapshot, 8000);
     } catch (e) {
       app.herdrStatus = { level: 'err', label: e.message || '连接失败' };
@@ -2466,6 +3207,10 @@ export function renderUniversalPWAHTML(options?: {
   // =========================================================================
   async function boot() {
     const link = parseCurrentLink();
+    const query = new URLSearchParams(location.search);
+    const nodeLink = query.get('node');
+    const sessionLink = query.get('session');
+    const wantsDispatch = query.get('tab') === 'dispatch';
     const saved = loadSavedSession(link.pathHostId);
 
     if (IS_RELAY_MODE) {
@@ -2480,12 +3225,18 @@ export function renderUniversalPWAHTML(options?: {
             localStorage.setItem('pipibot_access_token', me.accessToken);
           }
           app.accountDevices = Array.isArray(me.devices) ? me.devices : [];
+        } else if (meRes.status === 401 && (wantsDispatch || (nodeLink && /^[a-zA-Z0-9_-]{8,64}$/.test(nodeLink)))) {
+          const next = wantsDispatch ? { tab: 'dispatch' } : { node: nodeLink, session: sessionLink || '' };
+          location.replace('/login?' + new URLSearchParams(next));
+          return;
         }
       } catch {}
     }
 
-    // Select Primary Control Node (macOS primary first, then online node)
-    const primaryDev = app.accountDevices.find((d) => d.isOnline && d.platform === 'macos')
+    // Prefer the account’s configured home.
+    const primaryDev = app.accountDevices.find((d) => d.runtime?.role === 'home' && d.isOnline)
+      || app.accountDevices.find((d) => d.runtime?.role === 'home')
+      || app.accountDevices.find((d) => d.isOnline && d.platform === 'macos')
       || app.accountDevices.find((d) => d.platform === 'macos')
       || app.accountDevices.find((d) => d.isOnline)
       || app.accountDevices[0];
@@ -2493,14 +3244,16 @@ export function renderUniversalPWAHTML(options?: {
     const hostId = primaryDev?.hostId || link.pathHostId || saved?.hostId || '';
     const hostPubKey = primaryDev?.hostPubKey || link.hostPubKey || saved?.hostPubKey || '';
     const lanHint = link.lanHint || saved?.lanHint || '';
-    const deviceToken = saved?.deviceToken || app.accountAccessToken || '';
+    const deviceToken = app.accountAccessToken || saved?.deviceToken || '';
 
+    app.primaryHostId = hostId;
+    if (wantsDispatch || (primaryDev?.runtime?.role === 'home' && !nodeLink && !link.pathHostId)) setRootTab('dispatch');
     if (IS_RELAY_MODE && (!hostId || !hostPubKey)) {
+      if (wantsDispatch && app.accountAccessToken) return;
       location.href = '/login';
       return;
     }
 
-    app.primaryHostId = hostId;
     renderFleetList();
     populateHerdrNodeSelect();
 
@@ -2534,6 +3287,10 @@ export function renderUniversalPWAHTML(options?: {
     // If user explicitly opened /c/<workerHostId> (non-primary), pre-select it in Harness TUI tab
     if (link.pathHostId && link.pathHostId !== hostId) {
       openNodeInHerdr(link.pathHostId);
+    }
+    if (nodeLink && app.accountDevices.some((node) => node.hostId === nodeLink)) {
+      const validSession = /^[a-zA-Z0-9_-]{1,64}$/.test(sessionLink || '') ? sessionLink : undefined;
+      await openDispatchSession(nodeLink, validSession);
     }
   }
 

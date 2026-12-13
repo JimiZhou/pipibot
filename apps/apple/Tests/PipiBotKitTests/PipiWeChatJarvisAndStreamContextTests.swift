@@ -3,6 +3,87 @@ import XCTest
 
 final class PipiWeChatJarvisAndStreamContextTests: XCTestCase {
 
+    func testFleetCommandsKeepNormalConversationAndPreserveTaskText() {
+        XCTAssertNil(PipiWeChatFleetCommand.parse("帮我看看节点状态和接力记录"))
+        XCTAssertEqual(PipiWeChatFleetCommand.parse("节点状态"), .nodes)
+        XCTAssertEqual(PipiWeChatFleetCommand.parse("/work | Compare A | B"), .work(project: "", goal: "Compare A | B"))
+        XCTAssertEqual(PipiWeChatFleetCommand.parse("/continue id | Next"), .follow(id: "id", prompt: "Next"))
+        XCTAssertEqual(PipiWeChatFleetCommand.parse("/run Mac Studio | codex | 对比 A | B 两种结果"),
+                       .run(node: "Mac Studio", harness: "codex", prompt: "对比 A | B 两种结果"))
+        XCTAssertEqual(PipiWeChatFleetCommand.parse("/status Mac Studio | agt_9f6336ea"),
+                       .status(node: "Mac Studio", session: "agt_9f6336ea"))
+        XCTAssertEqual(PipiWeChatFleetCommand.parse("/handoff-git 源设备 | agt_9f6336ea | 目标设备 | agy | 先读进度"),
+                       .handoff(source: "源设备", session: "agt_9f6336ea", target: "目标设备",
+                                harness: "agy", note: "先读进度", syncGit: true))
+        XCTAssertEqual(PipiWeChatFleetCommand.parse("/handoff A |  | B | codex"), .invalid)
+    }
+
+    @MainActor
+    func testFleetCommandsAgainstLocalAcceptanceRelay() async throws {
+        guard let origin = ProcessInfo.processInfo.environment["PIPIBOT_SWIFT_FLEET_FIXTURE"] else {
+            throw XCTSkip("Set PIPIBOT_SWIFT_FLEET_FIXTURE to the local fleet acceptance relay.")
+        }
+        let account = PipiAccountClient(relayOrigin: origin, secretStore: PipiInMemorySecretStore())
+        let email = "fleet-acceptance@pipibot.test"
+        let sent = await account.sendEmailOtp(email: email)
+        let code = try XCTUnwrap(sent.devCode)
+        let signedIn = await account.verifyEmailOtp(email: email, code: code)
+        XCTAssertTrue(signedIn.ok)
+        let inventory = await PipiWeChatFleetCommand.nodes.execute(using: account)
+        XCTAssertTrue(inventory.contains("验收节点 A"))
+        XCTAssertTrue(inventory.contains("验收节点 B"))
+
+        let run = PipiWeChatFleetCommand.run(node: "验收节点 A", harness: "codex", prompt: "Verify shared iOS and IM routes")
+        let receipt = await run.execute(using: account)
+        let match = try XCTUnwrap(receipt.range(of: "agt_[a-f0-9-]+", options: .regularExpression), receipt)
+        let id = String(receipt[match])
+        XCTAssertTrue(receipt.contains("/app?node="))
+        let handoff = PipiWeChatFleetCommand.handoff(
+            source: "验收节点 A", session: id, target: "验收节点 B", harness: "agy",
+            note: "Follow up from WeChat", syncGit: false
+        )
+        let planned = await handoff.execute(using: account)
+        XCTAssertTrue(planned.contains("接力 · 验收节点 B"), planned)
+        let status = await PipiWeChatFleetCommand.status(node: "验收节点 A", session: id).execute(using: account)
+        XCTAssertTrue(status.contains("Codex"), status)
+        XCTAssertTrue(status.contains(id), status)
+
+        let client = try XCTUnwrap(account.fleet)
+        var transfer: PipiFleetHandoff?
+        for _ in 0..<40 {
+            transfer = try await client.handoffs().first { $0.sourceSessionId == id && $0.status == "completed" }
+            if transfer != nil { break }
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        let completed = try XCTUnwrap(transfer)
+        let target = try XCTUnwrap(account.devices.first { $0.hostId == completed.targetHostId })
+        let targetID = try XCTUnwrap(completed.sessionId)
+        let result = try await client.session(on: target, id: targetID)
+        XCTAssertEqual(result.taskId, completed.taskId)
+        XCTAssertTrue(result.outputLines.joined().contains("Follow up from WeChat"))
+
+        let home = try XCTUnwrap(account.devices.first { $0.runtime?.role == "home" })
+        XCTAssertFalse(home.direct?.isEmpty ?? true)
+        var task = try await client.work(on: home, action: "create", fields: ["goal": "Check file", "workflow": "跨机验证"])
+        for expected in ["approval", "review"] {
+            for _ in 0..<24 where task.status != expected {
+                try await Task.sleep(for: .milliseconds(500))
+                task = try await client.work(on: home, action: "task", fields: ["id": task.id])
+            }
+            XCTAssertEqual(task.status, expected)
+            if expected == "approval" {
+                let step = try XCTUnwrap(task.steps.last)
+                task = try await client.work(on: home, action: "approve", fields: ["id": task.id, "stepId": step.id])
+            }
+        }
+        XCTAssertEqual(task.steps.last?.transport, "local → direct")
+        XCTAssertEqual(task.steps.first?.artifact?.bytes, task.steps.last?.transferred)
+        let summary = await PipiWeChatFleetCommand.task(id: task.id).execute(using: account)
+        XCTAssertTrue(summary.contains("待验收"), summary)
+        task = try await client.work(on: home, action: "accept", fields: ["id": task.id])
+        XCTAssertEqual(task.status, "accepted")
+    }
+
     func testQuietWeChatProgressGateSuppressesPreDeliverySpamAndAllowsSingleLongTaskCheckIn() async {
         let start = Date(timeIntervalSince1970: 1_764_000_000)
         let gate = PipiWeChatQuietProgressGate(

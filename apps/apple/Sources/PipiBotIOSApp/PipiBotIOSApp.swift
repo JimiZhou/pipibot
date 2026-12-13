@@ -43,7 +43,6 @@ struct PipiBotIOSApp: App {
     }
 
     private func syncLiveActivitySnapshot() {
-        let snapshot = PipiIOSWidgetBridge.snapshot(from: store)
-        try? PipiIOSWidgetBridge.saveSnapshot(snapshot)
+        PipiIOSWidgetBridge.syncWidgetsAndLiveActivity(from: store)
     }
 }

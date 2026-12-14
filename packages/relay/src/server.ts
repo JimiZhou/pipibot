@@ -21,6 +21,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { PipiAuthService, type AuthServiceOptions, type DevicePlatformKind, type ManagedHandoffHarness, type ManagedHandoffRecord, type ManagedNodePolicy, type OAuthProviderKind, type PipiDeviceRecord } from './auth.ts';
+import { handleStatelessHubMcpRequest, type HubMcpToolCallResult } from './mcp-hub.ts';
 import { PIPIBOT_EDGE_CLI_VERSION, renderAdaptiveInstallScript, renderPosixEdgeAgent, renderPythonLiteAgent } from './edge-bundle.ts';
 import { renderBrandDownloadHTML, renderBrandFeaturesHTML, renderBrandLandingHTML } from './landing-page.ts';
 import { renderLoginAndDevicesHTML } from './login-page.ts';
@@ -598,249 +599,249 @@ export class PipiE2EERelayServer {
       return this.sendJson(res, 401, { error: 'invalid_token' }, { ...MCP_CORS_HEADERS, 'WWW-Authenticate': wwwAuth });
     }
 
-    if (req.method === 'GET') {
-      const accept = String(req.headers.accept ?? '');
-      if (accept.includes('text/event-stream')) {
-        console.log(`[pipibot-mcp-hub] GET /mcp SSE open user=${user.email}`);
-        res.writeHead(200, {
-          ...MCP_CORS_HEADERS,
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache, no-transform',
-          Connection: 'keep-alive',
-        });
-        res.write(': connected\n\n');
-        const hb = setInterval(() => {
-          if (!res.writableEnded) res.write(': ping\n\n');
-        }, 25_000);
-        hb.unref?.();
-        req.on('close', () => clearInterval(hb));
-        return;
-      }
-      return this.sendJson(res, 405, { error: 'sse_accept_required' }, { ...MCP_CORS_HEADERS, Allow: 'GET, POST, OPTIONS, DELETE' });
-    }
     if (req.method !== 'POST') {
-      return this.sendJson(res, 405, { error: 'post_required' }, { ...MCP_CORS_HEADERS, Allow: 'GET, POST, OPTIONS, DELETE' });
+      return this.sendJson(
+        res,
+        405,
+        { error: 'Method Not Allowed (stateless Streamable HTTP MCP)' },
+        { ...MCP_CORS_HEADERS, Allow: 'POST, OPTIONS, DELETE' },
+      );
     }
-    const sessionHeaders: Record<string, string> = { ...MCP_CORS_HEADERS };
 
     const pinnedHostId = hubAuth?.key.targetHostId;
     const readOnlyKey = hubAuth?.key.scope === 'observe';
-    let rpc: { jsonrpc?: string; id?: string | number; method?: string; params?: { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> } };
+    let rpc: { method?: string; params?: { name?: string } };
     try {
       rpc = JSON.parse(await this.readBodyText(req));
     } catch (error) {
-      if (error instanceof Error && error.message === 'body_too_large') return this.sendJson(res, 413, { error: error.message }, sessionHeaders);
-      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, sessionHeaders);
+      if (error instanceof Error && error.message === 'body_too_large') return this.sendJson(res, 413, { error: error.message }, MCP_CORS_HEADERS);
+      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, MCP_CORS_HEADERS);
     }
-    const { id, method, params } = rpc ?? {};
-    if (rpc?.jsonrpc !== '2.0' || typeof method !== 'string' ||
-        (typeof id !== 'string' && typeof id !== 'number' && !(id === undefined && method.startsWith('notifications/')))) {
-      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }, sessionHeaders);
-    }
-    if (id === undefined) {
-      console.log(`[pipibot-mcp-hub] POST /mcp notification=${method} user=${user.email}`);
-      res.writeHead(202, sessionHeaders).end();
-      return;
-    }
-    console.log(`[pipibot-mcp-hub] POST /mcp method=${method}${method === 'tools/call' ? ` tool=${params?.name ?? ''}` : ''} user=${user.email}`);
-    if (method === 'ping') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: {} }, sessionHeaders);
-    if (method === 'resources/list') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { resources: [] } }, sessionHeaders);
-    if (method === 'prompts/list') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { prompts: [] } }, sessionHeaders);
-    if (method === 'initialize') {
-      const protocolVersion = mcpVersions.find((v) => v === params?.protocolVersion) ?? mcpVersions[1];
-      return this.sendJson(res, 200, {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion,
-          capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
-          serverInfo: { name: 'pipibot-relay-hub', version: '1.2.0' },
-        },
-      }, sessionHeaders);
-    }
-    if (method === 'tools/list') {
-      const directList = DIRECT_MCP_TOOLS
-        .filter((t) => !readOnlyKey || t.observe)
-        .map((t) => ({
-          name: t.name,
-          description: t.description,
-          inputSchema: {
-            type: 'object',
-            properties: t.properties,
-            ...(t.required?.length ? { required: t.required } : {}),
-          },
-        }));
-      return this.sendJson(res, 200, {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          tools: [
-            {
-              name: 'list_devices',
-              description: 'List all devices under your PiPiBot account with online status, platform, workspace, and capabilities.',
-              inputSchema: { type: 'object', properties: {} },
-            },
-            {
-              name: 'list_device_tools',
-              description: 'Query the live MCP tools exposed by a specific online device (or "auto").',
-              inputSchema: {
-                type: 'object',
-                properties: {
-                  device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
-                },
-              },
-            },
-            {
-              name: 'call_device_tool',
-              description: 'Invoke any MCP tool on an online device by hostId, device name, or "auto".',
-              inputSchema: {
-                type: 'object',
-                properties: {
-                  device: { type: 'string', description: 'Target device hostId, name, or "auto"' },
-                  tool: { type: 'string', description: 'MCP tool name on the target device' },
-                  argumentsJson: { type: 'string', description: 'Optional JSON object string of tool arguments, e.g. {"path":"~/Desktop"}' },
-                  token: { type: 'string', description: 'Optional device MCP grant token (pipi_mcp_...)' },
-                },
-                required: ['tool'],
-              },
-            },
-            ...directList,
-          ],
-        },
-      });
-    }
-    if (method !== 'tools/call') {
-      return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
-    }
-    const allDevices = this.deviceDirectory(user.id);
-    const devices = pinnedHostId ? allDevices.filter((d) => d.hostId === pinnedHostId) : allDevices;
-    const callName = String(params?.name ?? '').trim();
-    const rawArgs = (params?.arguments ?? {}) as Record<string, unknown>;
+    console.log(`[pipibot-mcp-hub] POST /mcp method=${rpc?.method ?? 'unknown'}${rpc?.method === 'tools/call' ? ` tool=${rpc?.params?.name ?? ''}` : ''} user=${user.email}`);
 
-    if (callName === 'list_devices') {
-      const summary = devices.map((d) => {
-        const sock = this.rooms.get(d.hostId)?.hostSocket;
-        const meta = sock && this.conns.get(sock.id);
-        return {
-          hostId: d.hostId,
-          name: d.name,
-          platform: d.platform,
-          isOnline: d.isOnline,
-          mcpReady: Boolean(meta?.managedNode && meta.ws.readyState === 'open'),
-          workspacePath: d.workspacePath ?? null,
-          capabilities: d.capabilities,
-          tools: d.runtime?.tools ?? [],
-        };
-      });
-      return this.sendJson(res, 200, {
-        jsonrpc: '2.0',
-        id,
-        result: { content: [{ type: 'text', text: JSON.stringify({ devices: summary, pinnedHostId: pinnedHostId ?? null }) }] },
-      }, sessionHeaders);
+    // Official @modelcontextprotocol/sdk StreamableHTTPServerTransport requires Accept to include both types.
+    const accept = String(req.headers.accept ?? '');
+    if (!accept.includes('application/json') || !accept.includes('text/event-stream')) {
+      req.headers.accept = 'application/json, text/event-stream';
     }
 
-    if (callName === 'list_device_tools') {
-      const query = String(rawArgs.device ?? pinnedHostId ?? 'auto');
-      const { meta, onlineHosts } = this.resolveOnlineMcpHost(devices, query);
-      if (!meta) {
-        return this.sendJson(res, 200, {
-          jsonrpc: '2.0',
-          id,
-          result: {
-            isError: true,
-            content: [{ type: 'text', text: JSON.stringify({ error: 'device_offline_or_not_found', requested: query, onlineDevices: onlineHosts.map((d) => ({ hostId: d.hostId, name: d.name, platform: d.platform })) }) }],
+    const directList = DIRECT_MCP_TOOLS
+      .filter((t) => !readOnlyKey || t.observe)
+      .map((t) => ({
+        name: t.name,
+        description: t.description,
+        inputSchema: {
+          type: 'object' as const,
+          properties: t.properties,
+          ...(t.required?.length ? { required: t.required } : {}),
+        },
+      }));
+
+    const tools = [
+      {
+        name: 'list_devices',
+        description: 'List all devices under your PiPiBot account with online status, platform, workspace, and capabilities.',
+        inputSchema: { type: 'object' as const, properties: {} },
+      },
+      {
+        name: 'list_device_tools',
+        description: 'Query the live MCP tools exposed by a specific online device (or "auto").',
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
           },
+        },
+      },
+      {
+        name: 'project_overview',
+        description: 'Inspect a project directory on an online device in ONE call (directory entries, git status/branch/recent commits if git repo, and README/package.json summary). Prefer this over calling list_directory + git_status + git_diff + run_shell separately.',
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            device: { type: 'string', description: 'Target device hostId, name, or "auto"' },
+            cwd: { type: 'string', description: 'Absolute path to the project directory' },
+          },
+          required: ['cwd'],
+        },
+      },
+      {
+        name: 'call_device_tool',
+        description: 'Invoke any MCP tool on an online device by hostId, device name, or "auto".',
+        inputSchema: {
+          type: 'object' as const,
+          properties: {
+            device: { type: 'string', description: 'Target device hostId, name, or "auto"' },
+            tool: { type: 'string', description: 'MCP tool name on the target device' },
+            argumentsJson: { type: 'string', description: 'Optional JSON object string of tool arguments, e.g. {"path":"~/Desktop"}' },
+            token: { type: 'string', description: 'Optional device MCP grant token (pipi_mcp_...)' },
+          },
+          required: ['tool'],
+        },
+      },
+      ...directList,
+    ];
+
+    const forwardMcpAsync = (meta: ConnectionMeta, payload: Record<string, unknown>): Promise<{ status: number; body: unknown }> =>
+      new Promise((resolve) => {
+        this.forwardMcp(meta, res, payload, (status, body) => resolve({ status, body }));
+      });
+
+    const callTool = async (callName: string, rawArgs: Record<string, unknown>): Promise<HubMcpToolCallResult> => {
+      const allDevices = this.deviceDirectory(user.id);
+      const devices = pinnedHostId ? allDevices.filter((d) => d.hostId === pinnedHostId) : allDevices;
+
+      if (callName === 'list_devices') {
+        const summary = devices.map((d) => {
+          const sock = this.rooms.get(d.hostId)?.hostSocket;
+          const meta = sock && this.conns.get(sock.id);
+          return {
+            hostId: d.hostId,
+            name: d.name,
+            platform: d.platform,
+            isOnline: d.isOnline,
+            mcpReady: Boolean(meta?.managedNode && meta.ws.readyState === 'open'),
+            workspacePath: d.workspacePath ?? null,
+            capabilities: d.capabilities,
+            tools: d.runtime?.tools ?? [],
+          };
         });
+        return { content: [{ type: 'text', text: JSON.stringify({ devices: summary, pinnedHostId: pinnedHostId ?? null }) }] };
       }
-      this.forwardMcp(meta, res, { type: 'mcp_request', token: '', hubAuthorized: true, hubScope: readOnlyKey ? 'observe' : 'control', method: 'tools/list', params: {}, modern: false }, (status, body) => {
+
+      if (callName === 'list_device_tools') {
+        const query = String(rawArgs.device ?? pinnedHostId ?? 'auto');
+        const { meta, onlineHosts } = this.resolveOnlineMcpHost(devices, query);
+        if (!meta) {
+          return {
+            content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'device_offline_or_not_found', requested: query, onlineDevices: onlineHosts.map((d) => ({ hostId: d.hostId, name: d.name, platform: d.platform })) }) }],
+          };
+        }
+        const { status, body } = await forwardMcpAsync(meta, {
+          type: 'mcp_request',
+          token: '',
+          hubAuthorized: true,
+          hubScope: readOnlyKey ? 'observe' : 'control',
+          method: 'tools/list',
+          params: {},
+          modern: false,
+        });
         if (status !== 200) {
-          return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ status, body }) }] } });
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, status, body }) }] };
         }
         const { result, error } = body as { result?: object; error?: object };
-        if (error) return this.sendJson(res, 200, { jsonrpc: '2.0', id, error });
-        return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
-      });
-      return;
-    }
-
-    let toolName = '';
-    let toolArgs: Record<string, unknown> = {};
-    let deviceQuery = '';
-    let grantToken = '';
-
-    if (callName === 'call_device_tool') {
-      deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
-      toolName = String(rawArgs.tool ?? '').trim();
-      if (rawArgs.arguments && typeof rawArgs.arguments === 'object') {
-        toolArgs = rawArgs.arguments as Record<string, unknown>;
-      } else if (typeof rawArgs.argumentsJson === 'string' && rawArgs.argumentsJson.trim()) {
-        try {
-          const parsed = JSON.parse(rawArgs.argumentsJson) as unknown;
-          toolArgs = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-        } catch {
-          toolArgs = {};
-        }
-      } else {
-        toolArgs = {};
+        if (error) return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error }) }] };
+        return { content: [{ type: 'text', text: JSON.stringify(result ?? {}) }] };
       }
-      grantToken = typeof rawArgs.token === 'string' ? rawArgs.token : '';
-    } else if (DIRECT_MCP_TOOL_MAP[callName]) {
-      toolName = callName;
-      deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
-      const { device: _omit, ...rest } = rawArgs;
-      toolArgs = rest;
-    } else {
-      return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${callName}` } });
-    }
 
-    if (!toolName) {
-      return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32602, message: 'tool is required' } });
-    }
-    if (readOnlyKey && !OBSERVE_MCP_TOOLS[toolName]) {
-      return this.sendJson(res, 200, {
-        jsonrpc: '2.0',
-        id,
-        result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'tool_forbidden_by_readonly_key', tool: toolName }) }] },
-      });
-    }
-    const { meta, onlineHosts } = this.resolveOnlineMcpHost(devices, deviceQuery);
-    if (!meta) {
-      return this.sendJson(res, 200, {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          isError: true,
+      let toolName = '';
+      let toolArgs: Record<string, unknown> = {};
+      let deviceQuery = '';
+      let grantToken = '';
+
+      if (callName === 'project_overview') {
+        deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
+        const cwd = String(rawArgs.cwd ?? '').trim();
+        if (!cwd) {
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'cwd is required' }) }] };
+        }
+        toolName = 'run_shell';
+        toolArgs = {
+          cwd,
+          command: [
+            'echo "=== PATH ===" && pwd',
+            'echo "=== FILES ===" && ls -la | head -n 60',
+            'if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then',
+            '  echo "=== GIT_STATUS ===" && git status -sb',
+            '  echo "=== GIT_LOG ===" && git log -n 10 --oneline --decorate',
+            'else',
+            '  echo "=== GIT_STATUS ===" && echo "not_a_git_repo"',
+            'fi',
+            'for f in package.json README.md readme.md Cargo.toml pyproject.toml Package.swift; do',
+            '  if [ -f "$f" ]; then echo "=== FILE:$f ===" && head -n 45 "$f"; fi',
+            'done',
+          ].join('\n'),
+        };
+      } else if (callName === 'call_device_tool') {
+        deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
+        toolName = String(rawArgs.tool ?? '').trim();
+        if (rawArgs.arguments && typeof rawArgs.arguments === 'object') {
+          toolArgs = rawArgs.arguments as Record<string, unknown>;
+        } else if (typeof rawArgs.argumentsJson === 'string' && rawArgs.argumentsJson.trim()) {
+          try {
+            const parsed = JSON.parse(rawArgs.argumentsJson) as unknown;
+            toolArgs = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+          } catch {
+            toolArgs = {};
+          }
+        }
+        grantToken = typeof rawArgs.token === 'string' ? rawArgs.token : '';
+      } else if (DIRECT_MCP_TOOL_MAP[callName]) {
+        toolName = callName;
+        deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
+        const { device: _omit, ...rest } = rawArgs;
+        toolArgs = rest;
+      } else {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: `Unknown tool: ${callName}` }) }] };
+      }
+
+      if (!toolName) {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'tool is required' }) }] };
+      }
+      if (readOnlyKey && !OBSERVE_MCP_TOOLS[toolName]) {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error: 'tool_forbidden_by_readonly_key', tool: toolName }) }] };
+      }
+      const { meta, onlineHosts } = this.resolveOnlineMcpHost(devices, deviceQuery);
+      if (!meta) {
+        return {
           content: [{
             type: 'text',
             text: JSON.stringify({
+              ok: false,
               error: 'device_offline_or_not_found',
               requested: deviceQuery,
               onlineDevices: onlineHosts.map((d) => ({ hostId: d.hostId, name: d.name, platform: d.platform })),
             }),
           }],
-        },
-      });
-    }
-    this.forwardMcp(meta, res, {
-      type: 'mcp_request',
-      token: grantToken,
-      hubAuthorized: !grantToken,
-      hubScope: readOnlyKey ? 'observe' : 'control',
-      method: 'tools/call',
-      params: { name: toolName, arguments: toolArgs },
-      modern: false,
-    }, (status, body) => {
-      if (status !== 200) {
-        return this.sendJson(res, 200, {
-          jsonrpc: '2.0',
-          id,
-          result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ status, body }) }] },
-        });
+        };
       }
-      const { result, error } = body as { result?: object; error?: object };
-      if (error) return this.sendJson(res, 200, { jsonrpc: '2.0', id, error });
-      return this.sendJson(res, 200, { jsonrpc: '2.0', id, result });
-    });
+
+      const { status, body } = await forwardMcpAsync(meta, {
+        type: 'mcp_request',
+        token: grantToken,
+        hubAuthorized: !grantToken,
+        hubScope: readOnlyKey ? 'observe' : 'control',
+        method: 'tools/call',
+        params: { name: toolName, arguments: toolArgs },
+        modern: false,
+      });
+      if (status !== 200) {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: false, status, body }) }] };
+      }
+      const { result, error } = body as { result?: { content?: Array<{ type?: string; text?: string }>; isError?: boolean }; error?: object };
+      if (error) {
+        return { content: [{ type: 'text', text: JSON.stringify({ ok: false, error }) }] };
+      }
+      const items = Array.isArray(result?.content) ? result.content : [{ type: 'text', text: JSON.stringify(result ?? {}) }];
+      return {
+        content: items.map((item) => {
+          const text = typeof item?.text === 'string' ? item.text : JSON.stringify(item ?? '');
+          return {
+            type: 'text' as const,
+            text: text.length > 24_000 ? `${text.slice(0, 24_000)}\n...[truncated ${text.length - 24_000} chars]` : text,
+          };
+        }),
+      };
+    };
+
+    try {
+      await handleStatelessHubMcpRequest(req, res, rpc, { tools, callTool });
+    } catch (err) {
+      console.error('[pipibot-mcp-hub] transport error:', err);
+      if (!res.headersSent) {
+        this.sendJson(res, 500, { error: 'Internal MCP transport error' }, MCP_CORS_HEADERS);
+      }
+    }
   }
 
   private async handleOAuthRoutes(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {

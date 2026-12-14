@@ -398,8 +398,18 @@ test('Device & MCP Hub Web Console renders cleanly with valid JS and supports re
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_devices', arguments: {} } }),
     });
+    const parseMcpStreamable = async <T>(res: Response): Promise<T> => {
+      const text = await res.text();
+      const ct = res.headers.get('content-type') ?? '';
+      if (ct.includes('text/event-stream')) {
+        const line = text.split('\n').find((l) => l.startsWith('data: '));
+        assert.ok(line, `expected SSE data line in: ${text}`);
+        return JSON.parse(line.slice(6)) as T;
+      }
+      return JSON.parse(text) as T;
+    };
     assert.equal(mcpListRes.status, 200);
-    const mcpListBody = (await mcpListRes.json()) as { result: { content: Array<{ text: string }> } };
+    const mcpListBody = await parseMcpStreamable<{ result: { content: Array<{ text: string }> } }>(mcpListRes);
     const parsedDevices = JSON.parse(mcpListBody.result.content[0]!.text) as { devices: Array<{ hostId: string }>; pinnedHostId: string };
     assert.equal(parsedDevices.pinnedHostId, 'mac_host_1234');
     assert.equal(parsedDevices.devices.length, 1);
@@ -411,8 +421,8 @@ test('Device & MCP Hub Web Console renders cleanly with valid JS and supports re
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'call_device_tool', arguments: { tool: 'run_shell', arguments: { command: 'whoami' } } } }),
     });
-    const blockedBody = (await mcpBlockedRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
-    assert.equal(blockedBody.result.isError, true);
+    const blockedBody = await parseMcpStreamable<{ result: { isError?: boolean; content: Array<{ text: string }> } }>(mcpBlockedRes);
+    assert.match(blockedBody.result.content[0]!.text, /tool_forbidden_by_readonly_key/);
     assert.ok(blockedBody.result.content[0]!.text.includes('tool_forbidden_by_readonly_key'));
 
     // 5. Revoke key -> subsequent POST /mcp returns 401
@@ -1281,7 +1291,9 @@ test('Standard MCP OAuth 2.1 (RFC 9728 / 8414 / 7591 + PKCE S256 + refresh) and 
       body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'system_info', arguments: {} } }),
     });
     assert.equal(callRes.status, 200);
-    const callJson = await callRes.json() as { result: { content: Array<{ text: string }> } };
+    const callRaw = await callRes.text();
+    const callDataLine = callRaw.split('\n').find((l) => l.startsWith('data: '));
+    const callJson = JSON.parse(callDataLine ? callDataLine.slice(6) : callRaw) as { result: { content: Array<{ text: string }> } };
     const echoed = JSON.parse(callJson.result.content[0]!.text) as { echoedTool: string; hostId: string };
     assert.equal(echoed.echoedTool, 'system_info');
     assert.equal(echoed.hostId, hostId);

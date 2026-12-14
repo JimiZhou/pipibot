@@ -598,18 +598,15 @@ export class PipiE2EERelayServer {
       return this.sendJson(res, 401, { error: 'invalid_token' }, { ...MCP_CORS_HEADERS, 'WWW-Authenticate': wwwAuth });
     }
 
-    const incomingSessionId = String(req.headers['mcp-session-id'] ?? '').trim();
     if (req.method === 'GET') {
       const accept = String(req.headers.accept ?? '');
       if (accept.includes('text/event-stream')) {
-        const sid = incomingSessionId || `mcp_${randomUUID().replace(/-/g, '')}`;
-        console.log(`[pipibot-mcp-hub] GET /mcp SSE open user=${user.email} sid=${sid}`);
+        console.log(`[pipibot-mcp-hub] GET /mcp SSE open user=${user.email}`);
         res.writeHead(200, {
           ...MCP_CORS_HEADERS,
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache, no-transform',
           Connection: 'keep-alive',
-          'Mcp-Session-Id': sid,
         });
         res.write(': connected\n\n');
         const hb = setInterval(() => {
@@ -624,9 +621,7 @@ export class PipiE2EERelayServer {
     if (req.method !== 'POST') {
       return this.sendJson(res, 405, { error: 'post_required' }, { ...MCP_CORS_HEADERS, Allow: 'GET, POST, OPTIONS, DELETE' });
     }
-    const sessionId = incomingSessionId || `mcp_${randomUUID().replace(/-/g, '')}`;
-    res.setHeader('Mcp-Session-Id', sessionId);
-    const sessionHeaders: Record<string, string> = { ...MCP_CORS_HEADERS, 'Mcp-Session-Id': sessionId };
+    const sessionHeaders: Record<string, string> = { ...MCP_CORS_HEADERS };
 
     const pinnedHostId = hubAuth?.key.targetHostId;
     const readOnlyKey = hubAuth?.key.scope === 'observe';
@@ -643,11 +638,11 @@ export class PipiE2EERelayServer {
       return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }, sessionHeaders);
     }
     if (id === undefined) {
-      console.log(`[pipibot-mcp-hub] POST /mcp notification=${method} user=${user.email} sid=${sessionId}`);
+      console.log(`[pipibot-mcp-hub] POST /mcp notification=${method} user=${user.email}`);
       res.writeHead(202, sessionHeaders).end();
       return;
     }
-    console.log(`[pipibot-mcp-hub] POST /mcp method=${method}${method === 'tools/call' ? ` tool=${params?.name ?? ''}` : ''} user=${user.email} sid=${sessionId}`);
+    console.log(`[pipibot-mcp-hub] POST /mcp method=${method}${method === 'tools/call' ? ` tool=${params?.name ?? ''}` : ''} user=${user.email}`);
     if (method === 'ping') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: {} }, sessionHeaders);
     if (method === 'resources/list') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { resources: [] } }, sessionHeaders);
     if (method === 'prompts/list') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { prompts: [] } }, sessionHeaders);
@@ -703,7 +698,7 @@ export class PipiE2EERelayServer {
                 properties: {
                   device: { type: 'string', description: 'Target device hostId, name, or "auto"' },
                   tool: { type: 'string', description: 'MCP tool name on the target device' },
-                  arguments: { type: 'object', description: 'Optional tool arguments object' },
+                  argumentsJson: { type: 'string', description: 'Optional JSON object string of tool arguments, e.g. {"path":"~/Desktop"}' },
                   token: { type: 'string', description: 'Optional device MCP grant token (pipi_mcp_...)' },
                 },
                 required: ['tool'],
@@ -776,7 +771,18 @@ export class PipiE2EERelayServer {
     if (callName === 'call_device_tool') {
       deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
       toolName = String(rawArgs.tool ?? '').trim();
-      toolArgs = (rawArgs.arguments && typeof rawArgs.arguments === 'object' ? rawArgs.arguments : {}) as Record<string, unknown>;
+      if (rawArgs.arguments && typeof rawArgs.arguments === 'object') {
+        toolArgs = rawArgs.arguments as Record<string, unknown>;
+      } else if (typeof rawArgs.argumentsJson === 'string' && rawArgs.argumentsJson.trim()) {
+        try {
+          const parsed = JSON.parse(rawArgs.argumentsJson) as unknown;
+          toolArgs = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
+        } catch {
+          toolArgs = {};
+        }
+      } else {
+        toolArgs = {};
+      }
       grantToken = typeof rawArgs.token === 'string' ? rawArgs.token : '';
     } else if (DIRECT_MCP_TOOL_MAP[callName]) {
       toolName = callName;

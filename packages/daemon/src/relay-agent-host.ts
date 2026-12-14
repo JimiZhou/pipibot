@@ -74,7 +74,7 @@ async function resilientJsonFetch<T = Record<string, unknown>>(
 }
 
 export const DEFAULT_RELAY_ORIGIN = 'https://pipibot.jimizhou.com';
-export const PIPIBOT_CLI_VERSION = '0.17.0';
+export const PIPIBOT_CLI_VERSION = '0.18.0';
 
 /**
  * Resilient plain-text HTTP GET helper with curl proxy fallback (used by CLI auto-upgrade).
@@ -1681,6 +1681,15 @@ export class PipiCliAgentRelayHost {
   private autoUpgradeStartupTimer: ReturnType<typeof setTimeout> | null = null;
   private autoUpgradeIntervalTimer: ReturnType<typeof setInterval> | null = null;
   private pendingUpgradeRestart = false;
+  private upgradeCheckRunning = false;
+  private localScriptSha256: string = (() => {
+    try {
+      const p = fileURLToPath(import.meta.url);
+      return existsSync(p) ? sha256Hex(readFileSync(p)) : '';
+    } catch {
+      return '';
+    }
+  })();
 
   constructor(auth: SavedCliAuth, options?: { deviceName?: string; workspacePath?: string; sessionDir?: string; harnessIds?: string[]; configPath?: string; home?: boolean }) {
     this.auth = auth;
@@ -3733,6 +3742,14 @@ export class PipiCliAgentRelayHost {
               this.reportHandoff(session);
               void this.submitHandoff(session);
             }
+            if (
+              typeof msg.latestCliSha256 === 'string' &&
+              msg.latestCliSha256 &&
+              this.localScriptSha256 &&
+              msg.latestCliSha256 !== this.localScriptSha256
+            ) {
+              setTimeout(() => { void this.triggerAutoUpgradeCheck(); }, 5_000).unref?.();
+            }
             return;
           }
           if (msg.type === 'mcp_admin' && grantFile && typeof msg.requestId === 'string') {
@@ -3758,9 +3775,19 @@ export class PipiCliAgentRelayHost {
             }
             return;
           }
-          if (msg.type === 'mcp_request' && typeof msg.requestId === 'string' && typeof msg.token === 'string' && typeof msg.method === 'string') {
-            const digest = sha256Hex(msg.token);
-            const grant = currentGrants().find((entry) => entry.digest === digest);
+          if (msg.type === 'mcp_request' && typeof msg.requestId === 'string' && typeof msg.method === 'string') {
+            let grant: McpGrant | undefined;
+            if (msg.hubAuthorized === true) {
+              grant = {
+                name: 'hub-oauth',
+                digest: '',
+                scope: msg.hubScope === 'observe' ? 'observe' : 'control',
+                tools: [],
+              };
+            } else if (typeof msg.token === 'string' && msg.token) {
+              const digest = sha256Hex(msg.token);
+              grant = currentGrants().find((entry) => entry.digest === digest);
+            }
             const reply = grant ? await this.handleMcp(grant, msg.method, msg.params as McpParams)
               .catch(() => mcpOutput({ error: 'node_action_failed' }, true)) : undefined;
             if (msg.modern && reply && 'result' in reply && reply.result) {
@@ -3857,8 +3884,8 @@ export class PipiCliAgentRelayHost {
       }
       const scriptPath = fileURLToPath(import.meta.url);
       console.log('[pipibot-upgrade] 🔄 正在无缝热重启至新版 CLI...');
-      const scope = detectSystemdServiceScope();
-      if (scope) {
+      const underSystemd = Boolean(process.env.INVOCATION_ID) && Boolean(detectSystemdServiceScope());
+      if (underSystemd) {
         // Under systemd (Restart=always), exiting cleanly brings up the upgraded bundle immediately
         this.stop();
         process.exit(0);
@@ -3891,34 +3918,40 @@ export class PipiCliAgentRelayHost {
     setTimeout(attemptRestart, 800);
   }
 
+  private async triggerAutoUpgradeCheck(): Promise<void> {
+    if (this.stopped || this.pendingUpgradeRestart || this.upgradeCheckRunning || !isAutoUpgradeEnabled() || !this.autoUpgradeEnabled()) return;
+    const scriptPath = fileURLToPath(import.meta.url);
+    if (isInsideGitSourceCheckout(scriptPath)) return;
+    this.upgradeCheckRunning = true;
+    try {
+      const res = await checkAndUpgradeCli({
+        relayOrigin: this.auth.relayOrigin,
+        scriptPath,
+        force: false,
+        dryRun: false,
+        restartDaemon: false,
+      });
+      if (res.updated) {
+        this.localScriptSha256 = res.localSha256;
+        console.log(`[pipibot-upgrade] ⬆️ 已自动下载并校验新版 CLI v${res.latestVersion} (${res.localSha256.slice(0, 8)})`);
+        this.scheduleGracefulRestartForUpgrade();
+      }
+    } catch {
+      // Silent retry on next interval
+    } finally {
+      this.upgradeCheckRunning = false;
+    }
+  }
+
   private startAutoUpgradeLoop(): void {
     if (!isAutoUpgradeEnabled()) return;
     const scriptPath = fileURLToPath(import.meta.url);
     if (isInsideGitSourceCheckout(scriptPath)) return;
 
-    const runCheck = async () => {
-      if (this.stopped || this.pendingUpgradeRestart || !this.autoUpgradeEnabled()) return;
-      try {
-        const res = await checkAndUpgradeCli({
-          relayOrigin: this.auth.relayOrigin,
-          scriptPath,
-          force: false,
-          dryRun: false,
-          restartDaemon: false,
-        });
-        if (res.updated) {
-          console.log(`[pipibot-upgrade] ⬆️ 已自动下载并校验新版 CLI v${res.latestVersion} (${res.localSha256.slice(0, 8)})`);
-          this.scheduleGracefulRestartForUpgrade();
-        }
-      } catch {
-        // Silent retry on next interval
-      }
-    };
-
-    const intervalMs = Math.max(60_000, Number(process.env.PIPIBOT_AUTO_UPGRADE_INTERVAL_MS) || 6 * 60 * 60 * 1000);
-    this.autoUpgradeStartupTimer = setTimeout(() => { void runCheck(); }, 45_000);
+    const intervalMs = Math.max(60_000, Number(process.env.PIPIBOT_AUTO_UPGRADE_INTERVAL_MS) || 30 * 60 * 1000);
+    this.autoUpgradeStartupTimer = setTimeout(() => { void this.triggerAutoUpgradeCheck(); }, 15_000);
     this.autoUpgradeStartupTimer.unref?.();
-    this.autoUpgradeIntervalTimer = setInterval(() => { void runCheck(); }, intervalMs);
+    this.autoUpgradeIntervalTimer = setInterval(() => { void this.triggerAutoUpgradeCheck(); }, intervalMs);
     this.autoUpgradeIntervalTimer.unref?.();
   }
 

@@ -722,7 +722,7 @@ export class PipiE2EERelayServer {
           },
         });
       }
-      this.forwardMcp(meta, res, { type: 'mcp_request', token: '', method: 'tools/list', params: {}, modern: false }, (status, body) => {
+      this.forwardMcp(meta, res, { type: 'mcp_request', token: '', hubAuthorized: true, hubScope: readOnlyKey ? 'observe' : 'control', method: 'tools/list', params: {}, modern: false }, (status, body) => {
         if (status !== 200) {
           return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ status, body }) }] } });
         }
@@ -783,6 +783,8 @@ export class PipiE2EERelayServer {
     this.forwardMcp(meta, res, {
       type: 'mcp_request',
       token: grantToken,
+      hubAuthorized: !grantToken,
+      hubScope: readOnlyKey ? 'observe' : 'control',
       method: 'tools/call',
       params: { name: toolName, arguments: toolArgs },
       modern: false,
@@ -1162,6 +1164,8 @@ export class PipiE2EERelayServer {
       this.forwardMcp(meta, res, {
         type: 'mcp_request',
         token: '',
+        hubAuthorized: true,
+        hubScope: 'control',
         method: 'tools/call',
         params: { name: toolName, arguments: toolArgs },
         modern: false,
@@ -1991,7 +1995,30 @@ export class PipiE2EERelayServer {
         }
       }
 
-      meta.ws.sendText(JSON.stringify({ type: 'registered', hostId, clientsOnline: room.clients.size }));
+      let latestCliVersion: string | undefined;
+      let latestCliSha256: string | undefined;
+      const cliCandidates = [
+        join(dirname(fileURLToPath(import.meta.url)), '../cli/pipibot.ts'),
+        join(dirname(fileURLToPath(import.meta.url)), '../../daemon/src/relay-agent-host.ts'),
+      ];
+      for (const candidate of cliCandidates) {
+        if (!existsSync(candidate)) continue;
+        try {
+          const src = readFileSync(candidate, 'utf8');
+          latestCliVersion = src.match(/PIPIBOT_CLI_VERSION\s*=\s*['"]([^'"]+)['"]/)?.[1];
+          latestCliSha256 = createHash('sha256').update(src).digest('hex');
+        } catch {
+          // ignore
+        }
+        break;
+      }
+      meta.ws.sendText(JSON.stringify({
+        type: 'registered',
+        hostId,
+        clientsOnline: room.clients.size,
+        ...(latestCliVersion ? { latestCliVersion } : {}),
+        ...(latestCliSha256 ? { latestCliSha256 } : {}),
+      }));
       if (meta.managedNode) {
         const policy = this.auth.getManagedNodePolicy(meta.managedNode.userId);
         meta.ws.sendText(JSON.stringify({ type: 'managed_node_policy', policy }));

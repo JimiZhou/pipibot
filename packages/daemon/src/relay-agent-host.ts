@@ -74,7 +74,7 @@ async function resilientJsonFetch<T = Record<string, unknown>>(
 }
 
 export const DEFAULT_RELAY_ORIGIN = 'https://pipibot.jimizhou.com';
-export const PIPIBOT_CLI_VERSION = '0.18.1';
+export const PIPIBOT_CLI_VERSION = '0.18.2';
 
 /**
  * Resilient plain-text HTTP GET helper with curl proxy fallback (used by CLI auto-upgrade).
@@ -234,11 +234,14 @@ export async function checkAndUpgradeCli(options?: {
   const tmpPath = join(dirname(scriptPath), `.pipibot-upgrade-${process.pid}-${Date.now()}.ts`);
   try {
     writeFileSync(tmpPath, dl.text, 'utf8');
-    // Verify TypeScript bundle parses cleanly before swapping into place
+    // Verify TypeScript bundle strips & boots cleanly across Node 22–26+ (Node 26 `--check` ignores strip-types)
     try {
-      await execFileAsync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--check', tmpPath], {
+      const checkOut = await execFileAsync(process.execPath, ['--experimental-strip-types', '--no-warnings', tmpPath, '--version'], {
         timeout: 12_000,
       });
+      if (!String(checkOut.stdout ?? '').includes('PiPiBot Node CLI')) {
+        throw new Error('version_probe_unexpected_output');
+      }
     } catch (syntaxErr) {
       try { unlinkSync(tmpPath); } catch { /* ignore */ }
       return {

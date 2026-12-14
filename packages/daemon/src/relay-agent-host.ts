@@ -74,7 +74,7 @@ async function resilientJsonFetch<T = Record<string, unknown>>(
 }
 
 export const DEFAULT_RELAY_ORIGIN = 'https://pipibot.jimizhou.com';
-export const PIPIBOT_CLI_VERSION = '0.18.0';
+export const PIPIBOT_CLI_VERSION = '0.18.1';
 
 /**
  * Resilient plain-text HTTP GET helper with curl proxy fallback (used by CLI auto-upgrade).
@@ -3721,7 +3721,8 @@ export class PipiCliAgentRelayHost {
             mcpAdmin: Boolean(grantFile),
             direct: this.directURLs,
             runtime: { role: this.fleet.home ? 'home' : 'worker', arch: arch(), cores: cpus().length,
-              memoryMB: Math.round(totalmem() / 1048576), tags: this.fleet.tags ?? [], tools: Object.keys(this.fleet.tools ?? {}) },
+              memoryMB: Math.round(totalmem() / 1048576), tags: this.fleet.tags ?? [],
+              tools: [...new Set([...nodeMcpTools.map((t) => t.name), ...Object.keys(this.fleet.tools ?? {})])] },
             handoffHarnesses: this.sessionDir ? this.detectedAgents.map(({ id, name, supportedModes }) => ({
               id, name, supportedModes: platform() === 'win32' ? supportedModes.filter((m) => m !== 'tui') : supportedModes,
             })) : undefined,

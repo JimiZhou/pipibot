@@ -97,9 +97,11 @@ interface HostRoom {
   lastActiveAt: number;
 }
 
-const mcpVersions = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'];
+const mcpVersions = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const OBSERVE_MCP_TOOLS: Record<string, true> = {
   node_info: true,
+  system_info: true,
+  file_info: true,
   list_sessions: true,
   get_session: true,
   read_file: true,
@@ -592,30 +594,63 @@ export class PipiE2EERelayServer {
     const hubAuth = this.auth.authenticateMcpKey(rawBearer);
     const user = hubAuth?.user ?? this.auth.authenticateToken(rawBearer);
     if (!user) {
+      console.log(`[pipibot-mcp-hub] ${req.method} /mcp -> 401 unauthorized`);
       return this.sendJson(res, 401, { error: 'invalid_token' }, { ...MCP_CORS_HEADERS, 'WWW-Authenticate': wwwAuth });
     }
-    if (req.method !== 'POST') {
-      return this.sendJson(res, 405, { error: 'post_required' }, { ...MCP_CORS_HEADERS, Allow: 'POST, OPTIONS, DELETE' });
+
+    const incomingSessionId = String(req.headers['mcp-session-id'] ?? '').trim();
+    if (req.method === 'GET') {
+      const accept = String(req.headers.accept ?? '');
+      if (accept.includes('text/event-stream')) {
+        const sid = incomingSessionId || `mcp_${randomUUID().replace(/-/g, '')}`;
+        console.log(`[pipibot-mcp-hub] GET /mcp SSE open user=${user.email} sid=${sid}`);
+        res.writeHead(200, {
+          ...MCP_CORS_HEADERS,
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache, no-transform',
+          Connection: 'keep-alive',
+          'Mcp-Session-Id': sid,
+        });
+        res.write(': connected\n\n');
+        const hb = setInterval(() => {
+          if (!res.writableEnded) res.write(': ping\n\n');
+        }, 25_000);
+        hb.unref?.();
+        req.on('close', () => clearInterval(hb));
+        return;
+      }
+      return this.sendJson(res, 405, { error: 'sse_accept_required' }, { ...MCP_CORS_HEADERS, Allow: 'GET, POST, OPTIONS, DELETE' });
     }
+    if (req.method !== 'POST') {
+      return this.sendJson(res, 405, { error: 'post_required' }, { ...MCP_CORS_HEADERS, Allow: 'GET, POST, OPTIONS, DELETE' });
+    }
+    const sessionId = incomingSessionId || `mcp_${randomUUID().replace(/-/g, '')}`;
+    res.setHeader('Mcp-Session-Id', sessionId);
+    const sessionHeaders: Record<string, string> = { ...MCP_CORS_HEADERS, 'Mcp-Session-Id': sessionId };
+
     const pinnedHostId = hubAuth?.key.targetHostId;
     const readOnlyKey = hubAuth?.key.scope === 'observe';
     let rpc: { jsonrpc?: string; id?: string | number; method?: string; params?: { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> } };
     try {
       rpc = JSON.parse(await this.readBodyText(req));
     } catch (error) {
-      if (error instanceof Error && error.message === 'body_too_large') return this.sendJson(res, 413, { error: error.message });
-      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
+      if (error instanceof Error && error.message === 'body_too_large') return this.sendJson(res, 413, { error: error.message }, sessionHeaders);
+      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } }, sessionHeaders);
     }
     const { id, method, params } = rpc ?? {};
     if (rpc?.jsonrpc !== '2.0' || typeof method !== 'string' ||
         (typeof id !== 'string' && typeof id !== 'number' && !(id === undefined && method.startsWith('notifications/')))) {
-      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } });
+      return this.sendJson(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } }, sessionHeaders);
     }
     if (id === undefined) {
-      res.writeHead(202).end();
+      console.log(`[pipibot-mcp-hub] POST /mcp notification=${method} user=${user.email} sid=${sessionId}`);
+      res.writeHead(202, sessionHeaders).end();
       return;
     }
-    if (method === 'ping') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: {} });
+    console.log(`[pipibot-mcp-hub] POST /mcp method=${method}${method === 'tools/call' ? ` tool=${params?.name ?? ''}` : ''} user=${user.email} sid=${sessionId}`);
+    if (method === 'ping') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: {} }, sessionHeaders);
+    if (method === 'resources/list') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { resources: [] } }, sessionHeaders);
+    if (method === 'prompts/list') return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { prompts: [] } }, sessionHeaders);
     if (method === 'initialize') {
       const protocolVersion = mcpVersions.find((v) => v === params?.protocolVersion) ?? mcpVersions[1];
       return this.sendJson(res, 200, {
@@ -623,10 +658,10 @@ export class PipiE2EERelayServer {
         id,
         result: {
           protocolVersion,
-          capabilities: { tools: {} },
-          serverInfo: { name: 'pipibot-relay-hub', version: '1.1.0' },
+          capabilities: { tools: { listChanged: false }, resources: {}, prompts: {} },
+          serverInfo: { name: 'pipibot-relay-hub', version: '1.2.0' },
         },
-      });
+      }, sessionHeaders);
     }
     if (method === 'tools/list') {
       const directList = DIRECT_MCP_TOOLS
@@ -706,7 +741,7 @@ export class PipiE2EERelayServer {
         jsonrpc: '2.0',
         id,
         result: { content: [{ type: 'text', text: JSON.stringify({ devices: summary, pinnedHostId: pinnedHostId ?? null }) }] },
-      });
+      }, sessionHeaders);
     }
 
     if (callName === 'list_device_tools') {

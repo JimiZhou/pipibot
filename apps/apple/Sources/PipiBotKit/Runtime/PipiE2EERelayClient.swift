@@ -390,6 +390,11 @@ public final class PipiE2EERelayClient {
         connectLoop(inviteKey: nil)
     }
 
+    public func refreshAccountRegistration() {
+        guard requestHandler != nil else { return }
+        connectLoop(inviteKey: nil)
+    }
+
     private func connectLoop(inviteKey: String?) {
         receiveLoopTask?.cancel()
         state = .connecting
@@ -420,6 +425,24 @@ public final class PipiE2EERelayClient {
                     regObj["accessToken"] = token
                     regObj["hostPubKey"] = self.hostPublicKeyB64Url
                     regObj["platform"] = "macos"
+                    let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
+                        .flatMap { $0.range(of: #"^\d+\.\d+\.\d+$"#, options: .regularExpression) != nil ? $0 : nil }
+                        ?? "0.15.0"
+                    regObj["managedNodeVersion"] = appVersion
+                    regObj["mcpAdmin"] = false
+                    #if arch(arm64)
+                    let archName = "arm64"
+                    #else
+                    let archName = "x86_64"
+                    #endif
+                    regObj["runtime"] = [
+                        "role": "home",
+                        "arch": archName,
+                        "cores": ProcessInfo.processInfo.processorCount,
+                        "memoryMB": Int(ProcessInfo.processInfo.physicalMemory / 1_048_576),
+                        "tags": ["macos", "desktop", "mcp-native"],
+                        "tools": PipiMacMCPExecutor.toolNames,
+                    ]
                     if let devName = self.accountDeviceName, !devName.isEmpty {
                         regObj["deviceName"] = devName
                     }
@@ -486,6 +509,38 @@ public final class PipiE2EERelayClient {
             #if canImport(CryptoKit)
             await handleEncryptedEnvelope(data, wsTask: wsTask)
             #endif
+        case "mcp_request":
+            guard let requestId = json["requestId"] as? String, !requestId.isEmpty,
+                  let method = json["method"] as? String else { return }
+            let params = json["params"] as? [String: Any] ?? [:]
+            let appVersion = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0.15.0"
+            #if os(macOS)
+            let fallbackDeviceName = Host.current().localizedName ?? "Mac"
+            #else
+            let fallbackDeviceName = "PiPiBot"
+            #endif
+            let nodeCtx = PipiMacMCPExecutor.NodeContext(
+                hostId: hostId,
+                deviceName: accountDeviceName ?? fallbackDeviceName,
+                workspacePath: accountWorkspacePath ?? NSHomeDirectory(),
+                capabilities: accountCapabilities,
+                version: appVersion
+            )
+            // Execute off the MainActor so shell/file tools never stall UI or WebSocket receive loop.
+            let paramsData = try? JSONSerialization.data(withJSONObject: params)
+            Task.detached(priority: .userInitiated) {
+                let decodedParams = (paramsData.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [String: Any]) ?? [:]
+                let reply = PipiMacMCPExecutor.handleRequest(method: method, params: decodedParams, context: nodeCtx)
+                let frame: [String: Any] = [
+                    "type": "mcp_response",
+                    "requestId": requestId,
+                    "reply": reply,
+                ]
+                if let frameData = try? JSONSerialization.data(withJSONObject: frame),
+                   let frameText = String(data: frameData, encoding: .utf8) {
+                    try? await wsTask.send(.string(frameText))
+                }
+            }
         default:
             break
         }

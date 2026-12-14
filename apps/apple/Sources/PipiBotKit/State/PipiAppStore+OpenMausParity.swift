@@ -537,6 +537,8 @@ extension PipiAppStore {
 
         if e2eeRelayClient.state == .disabled || e2eeRelayClient.state == .error {
             _ = startUniversalE2EERelay(relayOrigin: accountClient.relayOrigin)
+        } else {
+            e2eeRelayClient.refreshAccountRegistration()
         }
 
         await accountClient.registerCurrentHost(

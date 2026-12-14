@@ -355,7 +355,8 @@ test('Device & MCP Hub Web Console renders cleanly with valid JS and supports re
       assert.ok(html.includes('id="viewDevices"'));
       assert.ok(html.includes('id="viewMcp"'));
       assert.ok(html.includes('id="mcpModal"'));
-      assert.ok(html.includes('data-fmt="chatgpt"'));
+      assert.ok(html.includes('data-preset="chatgpt"'));
+      assert.ok(html.includes('data-preset="gemini"'));
       const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
       assert.ok(scriptMatch?.[1]);
       assert.doesNotThrow(() => new Function(scriptMatch[1]!));
@@ -1105,5 +1106,220 @@ test('One home runs parallel device tools, resumes a large artifact, and accepts
     for (const host of hosts) host.stop();
     await relay.stop();
     rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Standard MCP OAuth 2.1 (RFC 9728 / 8414 / 7591 + PKCE S256 + refresh) and direct Mac node tool dispatch', async () => {
+  const relay = new PipiE2EERelayServer({
+    host: '127.0.0.1',
+    port: 0,
+    auth: { inMemory: true, exposeDevOtp: true },
+  });
+  const { port } = await relay.start();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const wsUrl = `ws://127.0.0.1:${port}/ws`;
+  const auth = relay.getAuthService();
+  let hostWs: WebSocket | undefined;
+
+  try {
+    // 1. Unauthenticated /mcp returns 401 + RFC 9728 WWW-Authenticate + CORS
+    const unauth = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: 'https://gemini.google.com' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
+    });
+    assert.equal(unauth.status, 401);
+    const wwwAuth = unauth.headers.get('www-authenticate') ?? '';
+    assert.match(wwwAuth, /resource_metadata="http:\/\/127\.0\.0\.1:\d+\/\.well-known\/oauth-protected-resource\/mcp"/);
+    assert.equal(unauth.headers.get('access-control-allow-origin'), '*');
+
+    // 2. Protected Resource Metadata & Authorization Server Metadata
+    const prm = await (await fetch(`${baseUrl}/.well-known/oauth-protected-resource/mcp`)).json() as { resource: string; authorization_servers: string[] };
+    assert.equal(prm.resource, `${baseUrl}/mcp`);
+    assert.deepEqual(prm.authorization_servers, [baseUrl]);
+
+    const asm = await (await fetch(`${baseUrl}/.well-known/oauth-authorization-server`)).json() as {
+      authorization_endpoint: string; token_endpoint: string; registration_endpoint: string; code_challenge_methods_supported: string[];
+    };
+    assert.equal(asm.authorization_endpoint, `${baseUrl}/oauth/authorize`);
+    assert.equal(asm.token_endpoint, `${baseUrl}/oauth/token`);
+    assert.equal(asm.registration_endpoint, `${baseUrl}/oauth/register`);
+    assert.ok(asm.code_challenge_methods_supported.includes('S256'));
+
+    // 3. Dynamic Client Registration (RFC 7591) simulating Gemini
+    const dcrRes = await fetch(asm.registration_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        client_name: 'Google Gemini',
+        redirect_uris: ['https://gemini.google.com/oauth/callback'],
+        token_endpoint_auth_method: 'none',
+      }),
+    });
+    assert.equal(dcrRes.status, 201);
+    const dcr = await dcrRes.json() as { client_id: string };
+    assert.match(dcr.client_id, /^pipi_oauth_/);
+
+    // 4. Sign in user & connect a simulated Mac App native MCP node
+    const { devCode } = await auth.sendEmailOtp('gemini-user@pipibot.dev');
+    const { accessToken } = auth.verifyEmailOtp('gemini-user@pipibot.dev', devCode!);
+    assert.ok(accessToken);
+
+    const hostId = 'mac_native_mcp_01';
+    hostWs = new WebSocket(wsUrl);
+    const registered = Promise.withResolvers<void>();
+    hostWs.onopen = () => {
+      hostWs!.send(JSON.stringify({
+        type: 'host_register',
+        hostId,
+        accessToken,
+        hostPubKey: 'mac_pub_key_demo',
+        platform: 'macos',
+        deviceName: 'Jimi MacBook',
+        managedNodeVersion: '0.15.0',
+        mcpAdmin: false,
+        runtime: { role: 'home', arch: 'arm64', cores: 14, memoryMB: 36864, tools: ['system_info', 'run_shell'] },
+      }));
+    };
+    hostWs.onmessage = (ev) => {
+      const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
+      if (msg.type === 'registered') registered.resolve();
+      if (msg.type === 'mcp_request') {
+        const params = msg.params as { name?: string; arguments?: Record<string, unknown> };
+        hostWs!.send(JSON.stringify({
+          type: 'mcp_response',
+          requestId: msg.requestId,
+          reply: {
+            result: {
+              isError: false,
+              content: [{ type: 'text', text: JSON.stringify({ echoedTool: params.name, args: params.arguments, hostId }) }],
+            },
+          },
+        }));
+      }
+    };
+    hostWs.onerror = registered.reject;
+    await registered.promise;
+
+    // 5. Consent Page GET + POST with PKCE S256
+    const verifier = 'gemini_pkce_verifier_secret_value_1234567890_abcdef';
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    const consentHtml = await (await fetch(
+      `${asm.authorization_endpoint}?response_type=code&client_id=${encodeURIComponent(dcr.client_id)}&redirect_uri=${encodeURIComponent('https://gemini.google.com/oauth/callback')}&code_challenge=${challenge}&code_challenge_method=S256&state=xyz99`,
+    )).text();
+    assert.match(consentHtml, /Google Gemini/);
+
+    const approveRes = await fetch(asm.authorization_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({
+        client_id: dcr.client_id,
+        redirect_uri: 'https://gemini.google.com/oauth/callback',
+        state: 'xyz99',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        scope: 'mcp:control',
+        target_host_id: hostId,
+      }),
+    });
+    assert.equal(approveRes.status, 200);
+    const { redirectUrl } = await approveRes.json() as { redirectUrl: string };
+    const callbackUrl = new URL(redirectUrl);
+    assert.equal(callbackUrl.searchParams.get('state'), 'xyz99');
+    const authCode = callbackUrl.searchParams.get('code')!;
+    assert.match(authCode, /^pipi_code_/);
+
+    // 6. Exchange code at /oauth/token (wrong verifier rejected, right verifier succeeds)
+    const badToken = await fetch(asm.token_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: authCode,
+        client_id: dcr.client_id,
+        redirect_uri: 'https://gemini.google.com/oauth/callback',
+        code_verifier: 'wrong-verifier',
+      }),
+    });
+    assert.equal(badToken.status, 400);
+
+    // Issue a fresh code and exchange with valid PKCE verifier
+    const approve2 = await (await fetch(asm.authorization_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({
+        client_id: dcr.client_id,
+        redirect_uri: 'https://gemini.google.com/oauth/callback',
+        code_challenge: challenge,
+        code_challenge_method: 'S256',
+        scope: 'mcp:control',
+        target_host_id: hostId,
+      }),
+    })).json() as { redirectUrl: string };
+    const code2 = new URL(approve2.redirectUrl).searchParams.get('code')!;
+    const tokRes = await fetch(asm.token_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'authorization_code',
+        code: code2,
+        client_id: dcr.client_id,
+        redirect_uri: 'https://gemini.google.com/oauth/callback',
+        code_verifier: verifier,
+      }),
+    });
+    assert.equal(tokRes.status, 200);
+    const tokData = await tokRes.json() as { access_token: string; refresh_token: string; token_type: string };
+    assert.equal(tokData.token_type, 'Bearer');
+    assert.match(tokData.access_token, /^pipi_hub_/);
+    assert.match(tokData.refresh_token, /^pipi_rt_/);
+
+    // 7. Call direct 1-hop `system_info` tool on /mcp using OAuth Bearer token -> hits Mac node directly!
+    const callRes = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokData.access_token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'system_info', arguments: {} } }),
+    });
+    assert.equal(callRes.status, 200);
+    const callJson = await callRes.json() as { result: { content: Array<{ text: string }> } };
+    const echoed = JSON.parse(callJson.result.content[0]!.text) as { echoedTool: string; hostId: string };
+    assert.equal(echoed.echoedTool, 'system_info');
+    assert.equal(echoed.hostId, hostId);
+
+    // 8. Live test bench endpoint /api/mcp/test works for console user
+    const benchRes = await fetch(`${baseUrl}/api/mcp/test`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
+      body: JSON.stringify({ hostId, tool: 'run_shell', arguments: { command: 'echo ok' } }),
+    });
+    assert.equal(benchRes.status, 200);
+    const benchJson = await benchRes.json() as { ok: boolean; tool: string };
+    assert.equal(benchJson.ok, true);
+    assert.equal(benchJson.tool, 'run_shell');
+
+    // 9. Refresh token rotation & revocation
+    const refRes = await fetch(asm.token_endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: tokData.refresh_token, client_id: dcr.client_id }),
+    });
+    assert.equal(refRes.status, 200);
+    const refJson = await refRes.json() as { access_token: string };
+    assert.notEqual(refJson.access_token, tokData.access_token);
+
+    await fetch(`${baseUrl}/oauth/revoke`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ token: refJson.access_token }),
+    });
+    const afterRevoke = await fetch(`${baseUrl}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${refJson.access_token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/list', params: {} }),
+    });
+    assert.equal(afterRevoke.status, 401);
+  } finally {
+    hostWs?.close();
+    await relay.stop();
   }
 });

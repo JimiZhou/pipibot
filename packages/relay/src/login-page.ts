@@ -1,1524 +1,1944 @@
 /**
- * PiPiBot — Clean-room MIT implementation.
- * Copyright (c) 2026 JimiZhou & PipiBot Contributors. Licensed under the MIT License.
- *
  * @pipibot/relay - login-page.ts
- * Favonis-grade Sign-In, Device Authorization (`/login?code=...`),
- * and Focused 2-View Console: My Devices + MCP Management Hub (ChatGPT / Claude / Cursor ready).
+ * Favonis-grade Device & MCP Control Center (`https://pipibot.jimizhou.com/devices` & `/login`).
+ * Three focused surfaces:
+ * 1. 我的设备 — live fleet status, hardware/workspace telemetry, MCP readiness, one-click connect & test.
+ * 2. MCP 接入 — standard OAuth 2.1 (Gemini / ChatGPT / Claude) + revocable Bearer/Node keys.
+ * 3. 在线调试 — live interactive MCP tool test bench to verify Mac / Linux nodes in real time.
  */
 
 export function renderLoginAndDevicesHTML(): string {
-  return `<!doctype html>
-<html lang="zh-CN">
+  return `<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
-  <title>PiPiBot — 设备与 MCP 控制台</title>
-  <link rel="icon" type="image/png" href="/assets/app-icon.png" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-  <style>
-    :root {
-      --bg: #FCFCFC;
-      --bg-subtle: #F5F5F5;
-      --surface: #FFFFFF;
-      --surface-hover: #F7F7F8;
-      --inset: #F3F3F4;
-      --ink: #141414;
-      --ink-2: #636366;
-      --ink-3: #8E8E93;
-      --accent: #141414;
-      --accent-ink: #FCFCFC;
-      --border: rgba(20, 20, 20, 0.08);
-      --border-strong: rgba(20, 20, 20, 0.16);
-      --specular: rgba(255, 255, 255, 0.90);
-      --glass: rgba(252, 252, 252, 0.84);
-      --ok: #059669;
-      --ok-soft: rgba(5, 150, 105, 0.11);
-      --warn: #B45309;
-      --warn-soft: rgba(180, 83, 9, 0.10);
-      --err: #DC2626;
-      --err-soft: rgba(220, 38, 38, 0.10);
-      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 32px -18px rgba(0, 0, 0, 0.10);
-      --shadow-modal: 0 24px 64px -16px rgba(0, 0, 0, 0.22), 0 0 0 1px var(--border);
-      --radius-lg: 18px;
-      --radius-md: 12px;
-      --radius-sm: 9px;
-      --mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, monospace;
-    }
-    [data-theme="dark"] {
-      --bg: #1F1F1F;
-      --bg-subtle: #1A1A1A;
-      --surface: #262626;
-      --surface-hover: #2E2E2E;
-      --inset: #191919;
-      --ink: #EDEDED;
-      --ink-2: #A1A1AA;
-      --ink-3: #71717A;
-      --accent: #EDEDED;
-      --accent-ink: #141414;
-      --border: rgba(255, 255, 255, 0.09);
-      --border-strong: rgba(255, 255, 255, 0.17);
-      --specular: rgba(255, 255, 255, 0.07);
-      --glass: rgba(31, 31, 31, 0.84);
-      --ok: #10B981;
-      --ok-soft: rgba(16, 185, 129, 0.15);
-      --warn: #F59E0B;
-      --warn-soft: rgba(245, 158, 11, 0.15);
-      --err: #EF4444;
-      --err-soft: rgba(239, 68, 68, 0.15);
-      --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 14px 36px -18px rgba(0, 0, 0, 0.48);
-      --shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-strong);
-    }
-    @media (prefers-color-scheme: dark) {
-      :root:not([data-theme="light"]) {
-        --bg: #1F1F1F;
-        --bg-subtle: #1A1A1A;
-        --surface: #262626;
-        --surface-hover: #2E2E2E;
-        --inset: #191919;
-        --ink: #EDEDED;
-        --ink-2: #A1A1AA;
-        --ink-3: #71717A;
-        --accent: #EDEDED;
-        --accent-ink: #141414;
-        --border: rgba(255, 255, 255, 0.09);
-        --border-strong: rgba(255, 255, 255, 0.17);
-        --specular: rgba(255, 255, 255, 0.07);
-        --glass: rgba(31, 31, 31, 0.84);
-        --ok: #10B981;
-        --ok-soft: rgba(16, 185, 129, 0.15);
-        --warn: #F59E0B;
-        --warn-soft: rgba(245, 158, 11, 0.15);
-        --err: #EF4444;
-        --err-soft: rgba(239, 68, 68, 0.15);
-        --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.28), 0 14px 36px -18px rgba(0, 0, 0, 0.48);
-        --shadow-modal: 0 28px 72px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px var(--border-strong);
-      }
-    }
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>PiPiBot — 设备与 MCP 控制台</title>
+<link rel="icon" type="image/png" href="/apple-touch-icon.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+(function(){
+  try {
+    var saved = localStorage.getItem('pipibot_theme');
+    var theme = saved === 'dark' || saved === 'light' ? saved : (matchMedia('(prefers-color-scheme:dark)').matches ? 'dark' : 'light');
+    document.documentElement.dataset.theme = theme;
+  } catch (e) {}
+})();
+</script>
+<style>
+:root {
+  --bg: #FAFAFA;
+  --dot: rgba(20, 20, 20, 0.055);
+  --surface: #FFFFFF;
+  --surface-sub: #F5F5F5;
+  --surface-hover: #EFEFEF;
+  --border: #E6E6E6;
+  --border-strong: #D4D4D4;
+  --fg: #141414;
+  --fg-sub: #575757;
+  --fg-muted: #8A8A8A;
+  --btn-bg: #141414;
+  --btn-fg: #FFFFFF;
+  --btn-hover: #2A2A2A;
+  --green: #16A34A;
+  --green-soft: rgba(22, 163, 74, 0.10);
+  --amber: #D97706;
+  --amber-soft: rgba(217, 119, 6, 0.11);
+  --blue: #2563EB;
+  --blue-soft: rgba(37, 99, 235, 0.10);
+  --red: #DC2626;
+  --red-soft: rgba(220, 38, 38, 0.08);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px rgba(0, 0, 0, 0.025);
+  --shadow-md: 0 1px 2px rgba(0, 0, 0, 0.04), 0 16px 40px rgba(0, 0, 0, 0.065);
+  --shadow-modal: 0 28px 72px rgba(0, 0, 0, 0.18);
+  --font: 'Inter', 'Noto Sans SC', -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+}
 
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    html, body { margin: 0; padding: 0; min-height: 100%; }
-    body {
-      font-family: "Geist Variable", "Geist", "Noto Sans SC Variable", "PingFang SC", -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-      background: var(--bg);
-      color: var(--ink);
-      display: flex;
-      flex-direction: column;
-      min-height: 100dvh;
-      -webkit-font-smoothing: antialiased;
-      font-feature-settings: "cv02", "cv03", "cv04", "cv11";
-    }
-    [hidden] { display: none !important; }
+[data-theme="dark"] {
+  --bg: #171717;
+  --dot: rgba(255, 255, 255, 0.045);
+  --surface: #202020;
+  --surface-sub: #272727;
+  --surface-hover: #2E2E2E;
+  --border: rgba(255, 255, 255, 0.085);
+  --border-strong: rgba(255, 255, 255, 0.15);
+  --fg: #F2F2F2;
+  --fg-sub: #A3A3A3;
+  --fg-muted: #727272;
+  --btn-bg: #F2F2F2;
+  --btn-fg: #141414;
+  --btn-hover: #DCDCDC;
+  --green: #34D399;
+  --green-soft: rgba(52, 211, 153, 0.13);
+  --amber: #FBBF24;
+  --amber-soft: rgba(251, 191, 36, 0.14);
+  --blue: #60A5FA;
+  --blue-soft: rgba(96, 165, 250, 0.14);
+  --red: #F87171;
+  --red-soft: rgba(248, 113, 113, 0.14);
+  --shadow-sm: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 4px 16px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 22px 52px rgba(0, 0, 0, 0.45);
+  --shadow-modal: 0 1px 0 rgba(255, 255, 255, 0.07) inset, 0 32px 84px rgba(0, 0, 0, 0.65);
+}
 
-    /* Top Bar */
-    .topbar {
-      position: sticky; top: 0; z-index: 30;
-      width: 100%;
-      background: var(--glass);
-      backdrop-filter: saturate(180%) blur(20px);
-      -webkit-backdrop-filter: saturate(180%) blur(20px);
-      border-bottom: 1px solid var(--border);
-    }
-    .topbar-inner {
-      max-width: 1020px;
-      height: 60px;
-      margin: 0 auto;
-      padding: 0 24px;
-      display: grid;
-      grid-template-columns: 1fr auto 1fr;
-      align-items: center;
-      gap: 12px;
-    }
-    .brand {
-      display: inline-flex; align-items: center; gap: 9px;
-      text-decoration: none; color: var(--ink);
-      font-weight: 600; font-size: 15px; letter-spacing: -0.02em;
-      width: fit-content;
-    }
-    .brand img { width: 24px; height: 24px; border-radius: 6px; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { min-height: 100%; }
+body {
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 50% -10%, rgba(128, 128, 128, 0.07), transparent 48%),
+    radial-gradient(var(--dot) 1px, transparent 1px);
+  background-size: 100% 100%, 24px 24px;
+  color: var(--fg);
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  display: flex;
+  flex-direction: column;
+}
+a { color: inherit; text-decoration: none; }
+button, input, select, textarea { font-family: inherit; }
+[hidden] { display: none !important; }
 
-    /* Segmented Nav Pill (Favonis restraint) */
-    .seg-nav {
-      display: inline-flex; align-items: center; gap: 2px;
-      padding: 3px; border-radius: 999px;
-      background: var(--inset); border: 1px solid var(--border);
-    }
-    .seg-btn {
-      border: 0; background: transparent; color: var(--ink-2);
-      height: 30px; padding: 0 14px; border-radius: 999px;
-      font: inherit; font-size: 13px; font-weight: 500;
-      display: inline-flex; align-items: center; gap: 6px;
-      cursor: pointer; transition: color 140ms ease, background 140ms ease;
-    }
-    .seg-btn:hover { color: var(--ink); }
-    .seg-btn.active {
-      background: var(--surface); color: var(--ink);
-      box-shadow: 0 1px 2px rgba(0,0,0,0.08), inset 0 1px 0 var(--specular);
-    }
-    .seg-count {
-      font-size: 11px; font-variant-numeric: tabular-nums;
-      color: var(--ink-3);
-    }
-    .seg-btn.active .seg-count { color: var(--ink-2); }
+/* ─── Top Navigation ─────────────────────────────────────────────── */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: 60px;
+  border-bottom: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+}
+.topbar-inner {
+  max-width: 1120px;
+  height: 100%;
+  margin: 0 auto;
+  padding: 0 24px;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 16px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 650;
+  font-size: 15px;
+  letter-spacing: -0.02em;
+  justify-self: start;
+}
+.brand img {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+}
+.live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--fg-sub);
+  font-variant-numeric: tabular-nums;
+}
+.pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+.pulse-dot.off {
+  background: var(--fg-muted);
+  box-shadow: none;
+}
+.nav-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+}
+.nav-tab {
+  border: none;
+  background: transparent;
+  color: var(--fg-sub);
+  height: 30px;
+  padding: 0 14px;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: background 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+.nav-tab:hover { color: var(--fg); }
+.nav-tab.active {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.nav-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--fg-muted);
+  font-variant-numeric: tabular-nums;
+}
+.nav-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-self: end;
+}
+.user-chip {
+  font-size: 12.5px;
+  color: var(--fg-sub);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-sub);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.icon-btn:hover { background: var(--surface-hover); color: var(--fg); border-color: var(--border-strong); }
 
-    .nav-right {
-      grid-column: 3;
-      display: flex; align-items: center; justify-content: flex-end; gap: 8px;
-      min-width: 0;
-    }
-    .user-email {
-      font-size: 12.5px; color: var(--ink-2);
-      max-width: 170px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
+/* ─── Buttons ─────────────────────────────────────────────────────── */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease, opacity 0.14s ease;
+}
+.btn:hover { background: var(--surface-hover); border-color: var(--border-strong); }
+.btn:active { transform: scale(0.985); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { background: var(--btn-bg); color: var(--btn-fg); border-color: transparent; }
+.btn-primary:hover { background: var(--btn-hover); border-color: transparent; }
+.btn-ghost { border-color: transparent; background: transparent; color: var(--fg-sub); }
+.btn-ghost:hover { background: var(--surface-sub); color: var(--fg); }
+.btn-danger { color: var(--red); border-color: transparent; background: var(--red-soft); }
+.btn-danger:hover { opacity: 0.85; border-color: transparent; }
+.btn-sm { height: 30px; padding: 0 12px; font-size: 12.5px; }
 
-    /* Buttons */
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      height: 36px; padding: 0 14px; border-radius: 999px;
-      border: 1px solid var(--border-strong); background: var(--surface); color: var(--ink);
-      font: inherit; font-size: 13px; font-weight: 500; text-decoration: none;
-      cursor: pointer; white-space: nowrap;
-      box-shadow: inset 0 1px 0 var(--specular);
-      transition: background 130ms ease, border-color 130ms ease, transform 90ms ease, opacity 130ms ease;
-    }
-    .btn:hover:not(:disabled) { background: var(--surface-hover); }
-    .btn:active:not(:disabled) { transform: scale(0.975); }
-    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-    .btn.primary {
-      background: var(--accent); color: var(--accent-ink); border-color: transparent;
-      box-shadow: none;
-    }
-    .btn.primary:hover:not(:disabled) { opacity: 0.90; background: var(--accent); }
-    .btn.ghost {
-      background: transparent; border-color: transparent; box-shadow: none; color: var(--ink-2);
-    }
-    .btn.ghost:hover:not(:disabled) { background: var(--inset); color: var(--ink); }
-    .btn.danger {
-      background: transparent; border-color: var(--border); color: var(--err); box-shadow: none;
-    }
-    .btn.danger:hover:not(:disabled) { background: var(--err-soft); border-color: transparent; }
-    .btn.sm { height: 31px; padding: 0 11px; font-size: 12.5px; }
-    .btn.icon { width: 32px; height: 32px; padding: 0; }
-    .btn.full { width: 100%; height: 42px; border-radius: 11px; }
-    .btn svg { width: 15px; height: 15px; flex-shrink: 0; }
+/* ─── Main Container ─────────────────────────────────────────────── */
+.main {
+  flex: 1;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 36px 24px 64px;
+}
 
-    /* Main Stage */
-    .stage {
-      flex: 1;
-      width: 100%;
-      max-width: 1020px;
-      margin: 0 auto;
-      padding: 32px 24px 48px;
-      display: flex;
-      flex-direction: column;
-    }
-    .stage.centered {
-      justify-content: center;
-      align-items: center;
-    }
+/* ─── Login View ─────────────────────────────────────────────────── */
+.auth-wrap {
+  min-height: calc(100vh - 150px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.auth-card {
+  width: 100%;
+  max-width: 420px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 34px 30px;
+  box-shadow: var(--shadow-md);
+}
+.auth-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  display: block;
+  margin: 0 auto 18px;
+  border: 1px solid var(--border);
+}
+.auth-title {
+  text-align: center;
+  font-size: 23px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  margin-bottom: 22px;
+}
+.oauth-stack { display: flex; flex-direction: column; gap: 10px; }
+.oauth-btn {
+  width: 100%;
+  height: 42px;
+  border-radius: 11px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 13.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.oauth-btn:hover { background: var(--surface-sub); border-color: var(--border-strong); }
+.divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  color: var(--fg-muted);
+  font-size: 12px;
+}
+.divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.input-row { display: flex; gap: 8px; }
+.input, select, textarea {
+  width: 100%;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-sub);
+  color: var(--fg);
+  font-size: 13.5px;
+  outline: none;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+textarea { height: auto; padding: 10px 12px; resize: vertical; font-family: var(--mono); font-size: 12.5px; }
+.input:focus, select:focus, textarea:focus { border-color: var(--fg); background: var(--surface); }
+.otp-group { margin-top: 10px; display: flex; gap: 8px; }
+.auth-status { margin-top: 12px; font-size: 12.5px; color: var(--fg-sub); text-align: center; min-height: 18px; }
+.auth-status.err { color: var(--red); }
 
-    /* Device Approval Banner */
-    .code-banner {
-      width: 100%; max-width: 440px; margin: 0 auto 20px;
-      padding: 14px 16px; border-radius: 14px;
-      background: var(--surface); border: 1px solid var(--border-strong);
-      box-shadow: var(--shadow-card);
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-    }
-    .code-val {
-      font-family: var(--mono); font-size: 18px; font-weight: 600;
-      letter-spacing: 0.08em; margin-top: 2px;
-    }
+/* ─── Section Header & Info Tip ──────────────────────────────────── */
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+  flex-wrap: wrap;
+}
+.section-title-group { display: flex; align-items: center; gap: 8px; }
+.section-title { font-size: 22px; font-weight: 650; letter-spacing: -0.025em; }
+.section-actions { display: flex; align-items: center; gap: 8px; }
+.info-wrap { position: relative; display: inline-flex; }
+.info-btn {
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.info-btn:hover { color: var(--fg); border-color: var(--border-strong); }
+.info-pop {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  z-index: 30;
+  width: 310px;
+  padding: 12px 14px;
+  border-radius: 13px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--fg-sub);
+}
 
-    /* Login Card (Favonis minimal sign-in) */
-    .login-card {
-      width: 100%; max-width: 400px;
-      padding: 36px 30px 30px;
-      border-radius: 20px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular);
-    }
-    .login-head { text-align: center; margin-bottom: 24px; }
-    .login-head img { width: 44px; height: 44px; border-radius: 11px; margin-bottom: 14px; }
-    .login-head h1 {
-      margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.03em;
-    }
-    .oauth-stack { display: flex; flex-direction: column; gap: 9px; }
-    .divider {
-      display: flex; align-items: center; gap: 12px;
-      margin: 18px 0; font-size: 12px; color: var(--ink-3);
-    }
-    .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--border); }
+/* ─── Metrics Strip ──────────────────────────────────────────────── */
+.stats-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  margin-bottom: 22px;
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+.stat-cell { padding: 16px 20px; border-right: 1px solid var(--border); }
+.stat-cell:last-child { border-right: none; }
+.stat-label { font-size: 12px; color: var(--fg-muted); margin-bottom: 5px; }
+.stat-value {
+  font-size: 24px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+.stat-sub { font-size: 12px; font-weight: 500; color: var(--green); }
 
-    /* Form Controls */
-    .input, .select, .textarea {
-      width: 100%; height: 40px; padding: 0 12px;
-      border-radius: 10px; border: 1px solid var(--border-strong);
-      background: var(--inset); color: var(--ink);
-      font: inherit; font-size: 13.5px; outline: none;
-      transition: border-color 130ms ease, background 130ms ease;
-    }
-    .input:focus, .select:focus, .textarea:focus {
-      border-color: var(--ink); background: var(--surface);
-    }
-    .textarea { height: auto; padding: 11px 12px; font-family: var(--mono); font-size: 12px; line-height: 1.55; resize: vertical; }
-    .field-row { display: flex; gap: 8px; }
-    .field-group { display: flex; flex-direction: column; gap: 10px; }
+/* ─── Device Cards ───────────────────────────────────────────────── */
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.device-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+.device-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+.device-top { display: flex; align-items: flex-start; gap: 13px; }
+.device-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--fg);
+}
+.device-main { min-width: 0; flex: 1; }
+.device-name-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.device-name { font-size: 15.5px; font-weight: 650; letter-spacing: -0.015em; }
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.badge-online { background: var(--green-soft); color: var(--green); }
+.badge-offline { background: var(--surface-sub); color: var(--fg-muted); }
+.badge-oauth { background: var(--blue-soft); color: var(--blue); }
+.badge-chip {
+  background: var(--surface-sub);
+  color: var(--fg-sub);
+  border: 1px solid var(--border);
+  font-weight: 500;
+}
+.dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.device-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--fg-muted);
+  font-family: var(--mono);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.device-workspace {
+  font-size: 12px;
+  color: var(--fg-sub);
+  font-family: var(--mono);
+  padding: 7px 10px;
+  border-radius: 9px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.caps-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.device-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  flex-wrap: wrap;
+}
+.device-foot-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
-    /* Feedback Banner */
-    .msg {
-      margin-top: 12px; padding: 10px 12px; border-radius: 10px;
-      font-size: 12.5px; line-height: 1.5; display: none;
-    }
-    .msg.show { display: block; }
-    .msg.ok { background: var(--ok-soft); color: var(--ok); }
-    .msg.err { background: var(--err-soft); color: var(--err); }
+/* ─── MCP Quick-Connect Bento ────────────────────────────────────── */
+.endpoint-banner {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 18px 22px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-sm);
+  flex-wrap: wrap;
+}
+.endpoint-label {
+  font-size: 12px;
+  color: var(--fg-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.endpoint-url {
+  font-family: var(--mono);
+  font-size: 15px;
+  font-weight: 550;
+  letter-spacing: -0.01em;
+  word-break: break-all;
+}
+.clients-bento {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 24px;
+}
+.client-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+.client-card:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+.client-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.client-title { font-size: 14.5px; font-weight: 650; }
+.client-steps {
+  font-size: 12px;
+  color: var(--fg-sub);
+  line-height: 1.55;
+  flex: 1;
+}
+.client-actions { display: flex; gap: 6px; padding-top: 6px; }
 
-    /* Console Header & KPI Strip */
-    .section-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      margin-bottom: 20px; flex-wrap: wrap;
-    }
-    .section-title {
-      display: inline-flex; align-items: center; gap: 8px;
-      margin: 0; font-size: 22px; font-weight: 600; letter-spacing: -0.03em;
-    }
-    .section-actions { display: flex; align-items: center; gap: 8px; }
+/* ─── Grants Table / List ────────────────────────────────────────── */
+.subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.subhead h3 { font-size: 14px; font-weight: 600; color: var(--fg-sub); }
+.grants-list { display: flex; flex-direction: column; gap: 8px; }
+.grant-row {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  box-shadow: var(--shadow-sm);
+}
+.grant-info { min-width: 0; flex: 1; }
+.grant-title-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.grant-name { font-weight: 600; font-size: 14px; }
+.grant-meta {
+  margin-top: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.grant-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 
-    /* Info Tooltip (hidden by default per UI spec) */
-    .info-tip { position: relative; display: inline-flex; align-items: center; }
-    .info-btn {
-      width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border-strong);
-      background: transparent; color: var(--ink-3); font-size: 11px; font-weight: 600;
-      display: inline-grid; place-items: center; cursor: pointer; padding: 0;
-    }
-    .info-btn:hover, .info-btn:focus-visible { color: var(--ink); border-color: var(--ink); outline: none; }
-    .info-pop {
-      position: absolute; left: 0; top: 28px; z-index: 20; width: 290px;
-      padding: 10px 12px; border-radius: 11px;
-      background: var(--surface); border: 1px solid var(--border-strong);
-      box-shadow: var(--shadow-card); font-size: 12px; font-weight: 400;
-      line-height: 1.55; color: var(--ink-2); letter-spacing: 0;
-      opacity: 0; pointer-events: none; transform: translateY(-4px);
-      transition: opacity 140ms ease, transform 140ms ease;
-    }
-    .info-tip:hover .info-pop, .info-tip:focus-within .info-pop {
-      opacity: 1; pointer-events: auto; transform: translateY(0);
-    }
+/* ─── Live MCP Tool Lab ──────────────────────────────────────────── */
+.lab-grid {
+  display: grid;
+  grid-template-columns: 380px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.panel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px;
+  box-shadow: var(--shadow-sm);
+}
+.tool-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+.tool-pill {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-sub);
+  color: var(--fg-sub);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.tool-pill:hover { border-color: var(--border-strong); color: var(--fg); }
+.tool-pill.active { background: var(--btn-bg); color: var(--btn-fg); border-color: transparent; }
+.console-out {
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+  min-height: 320px;
+  max-height: 520px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--fg);
+}
+.console-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.console-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--fg-muted);
+}
 
-    /* Hairline KPI Strip */
-    .kpi-strip {
-      display: grid; grid-template-columns: repeat(3, 1fr);
-      border: 1px solid var(--border); border-radius: 14px;
-      background: var(--surface); overflow: hidden;
-      margin-bottom: 24px;
-    }
-    .kpi-cell {
-      padding: 16px 20px; display: flex; flex-direction: column; gap: 4px;
-    }
-    .kpi-cell + .kpi-cell { border-left: 1px solid var(--border); }
-    .kpi-label { font-size: 12px; color: var(--ink-3); }
-    .kpi-val {
-      font-size: 24px; font-weight: 600; letter-spacing: -0.03em;
-      font-variant-numeric: tabular-nums;
-    }
+/* ─── Empty State ────────────────────────────────────────────────── */
+.empty-box {
+  background: var(--surface);
+  border: 1px dashed var(--border-strong);
+  border-radius: 18px;
+  padding: 44px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+}
+.empty-box p { color: var(--fg-sub); font-size: 14px; }
 
-    /* Device Card Grid */
-    .device-grid {
-      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px;
-    }
-    .device-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 18px;
-      display: flex; flex-direction: column; gap: 14px;
-      box-shadow: inset 0 1px 0 var(--specular);
-      transition: border-color 140ms ease, box-shadow 140ms ease;
-    }
-    .device-card:hover {
-      border-color: var(--border-strong);
-      box-shadow: var(--shadow-card), inset 0 1px 0 var(--specular);
-    }
-    .device-top { display: flex; align-items: flex-start; gap: 12px; }
-    .device-glyph {
-      width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0;
-      background: var(--inset); border: 1px solid var(--border);
-      display: grid; place-items: center; color: var(--ink);
-    }
-    .device-glyph svg { width: 18px; height: 18px; }
-    .device-info { min-width: 0; flex: 1; }
-    .device-name-row { display: flex; align-items: center; gap: 8px; }
-    .device-name {
-      font-size: 15px; font-weight: 600; letter-spacing: -0.015em;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .status-pill {
-      display: inline-flex; align-items: center; gap: 5px;
-      font-size: 11.5px; font-weight: 500; padding: 2px 8px; border-radius: 999px;
-      background: var(--inset); color: var(--ink-3); flex-shrink: 0;
-    }
-    .status-pill.on { background: var(--ok-soft); color: var(--ok); }
-    .dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-    .device-sub {
-      margin-top: 3px; font-size: 12px; color: var(--ink-3);
-      font-family: var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-    }
-    .cap-row { display: flex; flex-wrap: wrap; gap: 6px; }
-    .chip {
-      font-size: 11.5px; color: var(--ink-2);
-      padding: 3px 9px; border-radius: 999px;
-      background: var(--inset); border: 1px solid var(--border);
-    }
-    .chip.ok { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
-    .chip.warn { background: var(--warn-soft); color: var(--warn); border-color: transparent; }
-    .device-actions {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding-top: 12px; border-top: 1px solid var(--border);
-    }
-    .device-actions-left { display: flex; align-items: center; gap: 8px; }
+/* ─── Modals ─────────────────────────────────────────────────────── */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(0, 0, 0, 0.44);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.modal {
+  width: 100%;
+  max-width: 560px;
+  max-height: 90vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: var(--shadow-modal);
+  padding: 24px;
+}
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 18px;
+}
+.modal-title { font-size: 17px; font-weight: 650; letter-spacing: -0.015em; }
+.field { margin-bottom: 14px; }
+.field label {
+  display: block;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--fg-sub);
+  margin-bottom: 6px;
+}
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  gap: 2px;
+  flex-wrap: wrap;
+}
+.seg button {
+  border: none;
+  background: transparent;
+  color: var(--fg-sub);
+  padding: 6px 11px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.seg button.active {
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.code-box {
+  position: relative;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 12px 14px;
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.code-box .copy-inline { position: absolute; top: 8px; right: 8px; }
+.notice-amber {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-bottom: 14px;
+}
+.notice-blue {
+  padding: 11px 13px;
+  border-radius: 10px;
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 12.5px;
+  font-weight: 500;
+  margin-bottom: 14px;
+}
+.copy-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.copy-row code { flex: 1; overflow-x: auto; white-space: nowrap; }
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: 12px;
+  background: var(--surface-sub);
+  border: 1px solid var(--border);
+}
+.tool-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-family: var(--mono);
+  color: var(--fg-sub);
+  cursor: pointer;
+}
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.steps-list { list-style: none; display: flex; flex-direction: column; gap: 7px; margin-top: 12px; font-size: 12.5px; color: var(--fg-sub); }
 
-    /* MCP Hub View */
-    .endpoint-bar {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-      padding: 16px 18px; border-radius: 16px;
-      background: var(--surface); border: 1px solid var(--border);
-      margin-bottom: 20px;
-      box-shadow: inset 0 1px 0 var(--specular);
-    }
-    .endpoint-left { display: flex; flex-direction: column; gap: 4px; min-width: 0; flex: 1; }
-    .endpoint-label { font-size: 12px; color: var(--ink-3); }
-    .endpoint-url {
-      font-family: var(--mono); font-size: 13.5px; color: var(--ink);
-      overflow-wrap: anywhere;
-    }
-    .grants-card {
-      background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
-      overflow: hidden;
-    }
-    .grant-row {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-      padding: 15px 18px;
-    }
-    .grant-row + .grant-row { border-top: 1px solid var(--border); }
-    .grant-main { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 5px; }
-    .grant-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 14px; font-weight: 550; }
-    .grant-meta { font-size: 12px; color: var(--ink-3); font-family: var(--mono); display: flex; gap: 10px; flex-wrap: wrap; }
-    .grant-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+/* ─── Toast & Footer ─────────────────────────────────────────────── */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(16px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 120;
+  padding: 9px 16px;
+  border-radius: 999px;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 13px;
+  font-weight: 500;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-    /* Empty State (1 sentence + 1 CTA per UI spec) */
-    .empty-state {
-      padding: 44px 24px; text-align: center;
-      border-radius: 16px; border: 1px dashed var(--border-strong);
-      background: var(--surface);
-      display: flex; flex-direction: column; align-items: center; gap: 14px;
-    }
-    .empty-state p { margin: 0; font-size: 14px; color: var(--ink-2); }
+.footer {
+  border-top: 1px solid var(--border);
+  padding: 18px 24px;
+  font-size: 12px;
+  color: var(--fg-muted);
+}
+.footer-inner {
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.footer-links { display: flex; gap: 16px; }
+.footer-links a:hover { color: var(--fg); }
 
-    /* Modal Dialogs (Favonis tactile elevation) */
-    dialog.modal {
-      width: min(560px, calc(100vw - 24px));
-      max-height: 90dvh;
-      margin: auto; padding: 0;
-      border: 0; border-radius: 20px;
-      background: var(--surface); color: var(--ink);
-      box-shadow: var(--shadow-modal);
-      overflow: hidden;
-    }
-    dialog.modal::backdrop {
-      background: rgba(0, 0, 0, 0.42);
-      backdrop-filter: blur(6px);
-      -webkit-backdrop-filter: blur(6px);
-    }
-    .modal-head {
-      display: flex; align-items: center; justify-content: space-between; gap: 12px;
-      padding: 18px 22px; border-bottom: 1px solid var(--border);
-    }
-    .modal-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.02em; }
-    .modal-body {
-      padding: 20px 22px; overflow-y: auto; max-height: calc(90dvh - 64px);
-      display: flex; flex-direction: column; gap: 16px;
-    }
-    .form-label {
-      display: flex; flex-direction: column; gap: 6px;
-      font-size: 12.5px; font-weight: 500; color: var(--ink-2);
-    }
-    .preset-row { display: flex; flex-wrap: wrap; gap: 6px; }
-    .preset-pill {
-      height: 32px; padding: 0 12px; border-radius: 999px;
-      border: 1px solid var(--border-strong); background: var(--inset); color: var(--ink-2);
-      font: inherit; font-size: 12.5px; font-weight: 500; cursor: pointer;
-      transition: all 120ms ease;
-    }
-    .preset-pill.active {
-      background: var(--accent); color: var(--accent-ink); border-color: transparent;
-    }
-
-    /* Tool Picker inside Node-Direct MCP */
-    .tool-box {
-      border: 1px solid var(--border); border-radius: 12px; background: var(--inset);
-      padding: 12px; display: flex; flex-direction: column; gap: 10px;
-    }
-    .tool-list { max-height: 22dvh; overflow-y: auto; display: flex; flex-direction: column; }
-    .tool-item {
-      display: flex; align-items: center; gap: 10px; padding: 7px 4px;
-      border-bottom: 1px solid var(--border); font-size: 13px; cursor: pointer;
-    }
-    .tool-item:last-child { border-bottom: 0; }
-    .tool-item input { width: 15px; height: 15px; margin: 0; flex-shrink: 0; }
-    .tool-item small { display: block; font-size: 11.5px; color: var(--ink-3); }
-
-    /* One-Time Copy Secret Panel */
-    .secret-notice {
-      padding: 10px 12px; border-radius: 10px;
-      background: var(--warn-soft); color: var(--warn);
-      font-size: 12.5px; font-weight: 500;
-    }
-    .copy-field {
-      display: flex; align-items: center; gap: 8px;
-      padding: 8px 10px; border-radius: 10px;
-      background: var(--inset); border: 1px solid var(--border);
-    }
-    .copy-field code {
-      flex: 1; min-width: 0; font-family: var(--mono); font-size: 12px;
-      color: var(--ink); overflow-wrap: anywhere; user-select: all;
-    }
-    .format-tabs {
-      display: inline-flex; gap: 3px; padding: 3px; border-radius: 10px;
-      background: var(--inset); border: 1px solid var(--border);
-      width: fit-content;
-    }
-    .format-tab {
-      border: 0; background: transparent; color: var(--ink-2);
-      height: 28px; padding: 0 11px; border-radius: 7px;
-      font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
-    }
-    .format-tab.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
-    .steps-ol { margin: 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); line-height: 1.75; }
-
-    /* Toast */
-    .toast {
-      position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%) translateY(10px);
-      z-index: 80; padding: 9px 16px; border-radius: 999px;
-      background: var(--accent); color: var(--accent-ink);
-      font-size: 12.5px; font-weight: 500; opacity: 0; pointer-events: none;
-      transition: opacity 150ms ease, transform 150ms ease;
-    }
-    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-
-    /* Single Calm Footer */
-    .page-footer {
-      max-width: 1020px; width: 100%; margin: 0 auto;
-      padding: 18px 24px 28px;
-      border-top: 1px solid var(--border);
-      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-      font-size: 12px; color: var(--ink-3);
-    }
-    .page-footer a { color: var(--ink-2); text-decoration: none; }
-    .page-footer a:hover { color: var(--ink); }
-
-    @media (max-width: 720px) {
-      .topbar-inner { padding: 0 14px; grid-template-columns: auto 1fr auto; }
-      .brand span { display: none; }
-      .user-email { display: none; }
-      .stage { padding: 20px 14px 36px; }
-      .device-grid { grid-template-columns: 1fr; }
-      .kpi-strip { grid-template-columns: 1fr; }
-      .kpi-cell + .kpi-cell { border-left: 0; border-top: 1px solid var(--border); }
-    }
-  </style>
+@media (max-width: 920px) {
+  .clients-bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .lab-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 720px) {
+  .topbar-inner { grid-template-columns: auto 1fr auto; padding: 0 14px; gap: 8px; }
+  .live-pill, .user-chip { display: none; }
+  .main { padding: 22px 14px 48px; }
+  .stats-strip { grid-template-columns: repeat(2, 1fr); }
+  .stat-cell { border-bottom: 1px solid var(--border); }
+  .device-grid, .clients-bento { grid-template-columns: 1fr; }
+  .grant-row { flex-direction: column; align-items: flex-start; }
+  .grant-actions { width: 100%; justify-content: flex-end; }
+}
+</style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="topbar-inner">
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div style="display:flex;align-items:center;gap:10px;justify-self:start">
       <a class="brand" href="/">
-        <img src="/assets/app-icon.png" alt="PiPiBot" />
+        <img src="/apple-touch-icon.png" alt="PiPiBot">
         <span>PiPiBot</span>
       </a>
+      <span id="liveRelayPill" class="live-pill" hidden>
+        <span id="liveRelayDot" class="pulse-dot off"></span>
+        <span id="liveRelayText">离线</span>
+      </span>
+    </div>
 
-      <nav id="consoleNav" class="seg-nav" hidden aria-label="主导航">
-        <button class="seg-btn active" data-tab="devices" type="button">
-          <span>设备</span>
-          <span class="seg-count" id="navDeviceCount">0</span>
-        </button>
-        <button class="seg-btn" data-tab="mcp" type="button">
-          <span>MCP</span>
-          <span class="seg-count" id="navMcpCount">0</span>
-        </button>
-      </nav>
+    <nav id="navTabs" class="nav-tabs" hidden>
+      <button class="nav-tab active" data-tab="devices">设备 <span id="tabDevCount" class="nav-count">0</span></button>
+      <button class="nav-tab" data-tab="mcp">MCP <span id="tabMcpCount" class="nav-count">0</span></button>
+      <button class="nav-tab" data-tab="lab">调试</button>
+    </nav>
 
-      <div class="nav-right">
-        <button class="btn icon ghost" id="themeBtn" type="button" title="切换外观" aria-label="切换外观">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
-        </button>
-        <a id="downloadNavLink" class="btn sm ghost" href="/download">下载客户端</a>
-        <div id="userChip" hidden style="display:flex;align-items:center;gap:6px;">
-          <span id="userLabel" class="user-email"></span>
-          <button class="btn sm ghost" id="logoutBtn" type="button">退出</button>
-        </div>
+    <div class="nav-right">
+      <button id="themeBtn" class="icon-btn" title="切换浅色/深色主题" aria-label="切换主题">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </button>
+      <a id="downloadLink" class="btn btn-ghost btn-sm" href="/download">下载客户端</a>
+      <span id="userChip" class="user-chip" hidden></span>
+      <button id="logoutBtn" class="btn btn-ghost btn-sm" hidden>退出</button>
+    </div>
+  </div>
+</header>
+
+<main class="main">
+  <!-- ── Login View ───────────────────────────────────────────────── -->
+  <section id="viewAuth" class="auth-wrap">
+    <div class="auth-card">
+      <img class="auth-logo" src="/apple-touch-icon.png" alt="PiPiBot">
+      <h1 class="auth-title">登录 PiPiBot</h1>
+
+      <div id="oauthStack" class="oauth-stack" hidden></div>
+      <div id="oauthDivider" class="divider" hidden>或使用邮箱</div>
+
+      <div class="input-row">
+        <input id="emailInput" class="input" type="email" placeholder="输入邮箱地址" autocomplete="email">
+        <button id="sendOtpBtn" class="btn" type="button">获取验证码</button>
+      </div>
+
+      <div id="otpGroup" class="otp-group" hidden>
+        <input id="otpInput" class="input" type="text" inputmode="numeric" maxlength="6" placeholder="6 位验证码">
+        <button id="verifyOtpBtn" class="btn btn-primary" type="button">登录</button>
+      </div>
+
+      <div id="authStatus" class="auth-status"></div>
+    </div>
+  </section>
+
+  <!-- ── Tab 1: Devices Fleet ────────────────────────────────────── -->
+  <section id="viewDevices" hidden>
+    <div class="section-head">
+      <div class="section-title-group">
+        <h1 class="section-title">我的设备</h1>
+        <span class="info-wrap">
+          <button class="info-btn" data-tip="devTip" type="button" aria-label="说明">i</button>
+          <div id="devTip" class="info-pop" hidden>在 Mac 客户端登录同一账号，或通过 CLI 注册 Linux 服务器后，设备会自动上线并原生支持 MCP 远程调用，无需额外部署中继。</div>
+        </span>
+      </div>
+      <div class="section-actions">
+        <button id="refreshBtn" class="btn btn-sm" type="button">刷新</button>
+        <button id="openAddDeviceBtn" class="btn btn-primary btn-sm" type="button">+ 添加设备</button>
       </div>
     </div>
-  </header>
 
-  <main id="stage" class="stage centered">
-    <!-- CLI / Mac Device Code Approval Banner -->
-    <div id="deviceCodeBanner" class="code-banner" hidden>
+    <div class="stats-strip">
+      <div class="stat-cell">
+        <div class="stat-label">在线设备</div>
+        <div class="stat-value"><span id="statOnline">0</span><span id="statOnlineNote" class="stat-sub"></span></div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">已绑设备</div>
+        <div class="stat-value" id="statTotal">0</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">MCP 就绪节点</div>
+        <div class="stat-value" id="statMcpReady">0</div>
+      </div>
+      <div class="stat-cell">
+        <div class="stat-label">活跃 MCP 授权</div>
+        <div class="stat-value" id="statMcp">0</div>
+      </div>
+    </div>
+
+    <div id="deviceGrid" class="device-grid"></div>
+    <div id="deviceEmpty" class="empty-box" hidden>
+      <p>还没有已绑定的设备</p>
+      <button id="emptyAddDeviceBtn" class="btn btn-primary" type="button">添加第一台设备</button>
+    </div>
+  </section>
+
+  <!-- ── Tab 2: MCP Connections & OAuth 2.1 ──────────────────────── -->
+  <section id="viewMcp" hidden>
+    <div class="section-head">
+      <div class="section-title-group">
+        <h1 class="section-title">MCP 接入</h1>
+        <span class="info-wrap">
+          <button class="info-btn" data-tip="mcpTip" type="button" aria-label="说明">i</button>
+          <div id="mcpTip" class="info-pop" hidden>支持标准 OAuth 2.1（PKCE S256 + 动态客户端注册，Gemini / ChatGPT / Claude 连接器直接填 URL 自动跳转授权）以及手动 Bearer Token 两种方式。</div>
+        </span>
+      </div>
+      <div class="section-actions">
+        <button id="openLabFromMcpBtn" class="btn btn-sm" type="button">在线试调</button>
+        <button id="openIssueMcpBtn" class="btn btn-primary btn-sm" type="button">+ 签发 Bearer 密钥</button>
+      </div>
+    </div>
+
+    <div class="endpoint-banner">
       <div>
-        <div style="font-size:12px;color:var(--ink-2);">设备登录授权码</div>
-        <div id="deviceCodeDisplay" class="code-val"></div>
+        <div class="endpoint-label">
+          <span>统一 MCP 服务器地址</span>
+          <span class="badge badge-oauth">OAuth 2.1 就绪</span>
+        </div>
+        <div id="hubEndpointText" class="endpoint-url"></div>
       </div>
-      <button id="approveDeviceBtn" class="btn primary sm" hidden type="button">确认授权</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button id="copyHubEndpointBtn" class="btn btn-primary btn-sm" type="button">复制 MCP 地址</button>
+        <button id="issueHubKeyBtn" class="btn btn-sm" type="button">签发 Bearer 密钥</button>
+      </div>
     </div>
 
-    <!-- Pre-Login Card -->
-    <section id="loginCard" class="login-card">
-      <div class="login-head">
-        <img src="/assets/app-icon.png" alt="PiPiBot" />
-        <h1>登录 PiPiBot</h1>
-      </div>
-
-      <div id="oauthStack" class="oauth-stack">
-        <button class="btn full" id="btnGoogle" type="button">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/></svg>
-          <span>使用 Google 继续</span>
-        </button>
-        <button class="btn full" id="btnGithub" type="button">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.1.78-.25.78-.55 0-.27-.01-1.16-.02-2.1-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.03 11.03 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.41.36.78 1.06.78 2.14 0 1.55-.01 2.79-.01 3.17 0 .31.21.66.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
-          <span>使用 GitHub 继续</span>
-        </button>
-        <button class="btn full" id="btnApple" hidden type="button">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16.365 1.43c0 1.14-.493 2.27-1.177 3.08-.744.9-1.99 1.57-2.987 1.57-.12 0-.23-.02-.3-.03-.01-.06-.04-.22-.04-.39 0-1.15.572-2.27 1.206-2.98.804-.94 2.142-1.64 3.248-1.68.03.13.05.28.05.43zm4.565 15.71c-.03.07-.463 1.58-1.518 3.12-.945 1.34-1.94 2.71-3.43 2.71-1.517 0-1.9-.88-3.63-.88-1.698 0-2.302.91-3.67.91-1.377 0-2.332-1.26-3.428-2.8-1.287-1.82-2.323-4.63-2.323-7.28 0-4.28 2.797-6.55 5.552-6.55 1.448 0 2.675.95 3.6.95.865 0 2.222-1.01 3.902-1.01.613 0 2.886.06 4.374 2.19-.13.09-2.383 1.37-2.383 4.19 0 3.26 2.854 4.42 2.955 4.45z"/></svg>
-          <span>使用 Apple 继续</span>
-        </button>
-      </div>
-
-      <div id="oauthDivider" class="divider">或使用邮箱</div>
-
-      <div class="field-group">
-        <div class="field-row">
-          <input id="emailInput" class="input" type="email" placeholder="输入邮箱地址" autocomplete="email" />
-          <button id="sendOtpBtn" class="btn" type="button" style="flex-shrink:0;">获取验证码</button>
+    <div class="clients-bento">
+      <div class="client-card">
+        <div class="client-head">
+          <span class="client-title">Gemini</span>
+          <span class="badge badge-oauth">标准 OAuth</span>
         </div>
-        <div id="otpRow" class="field-row" hidden>
-          <input id="otpInput" class="input" type="text" inputmode="numeric" maxlength="6" placeholder="6 位验证码" />
-          <button id="verifyOtpBtn" class="btn primary" type="button" style="flex-shrink:0;">登录</button>
+        <div class="client-steps">1. 复制上方 MCP 地址<br>2. 在 Gemini 连接器粘贴 URL 并选 OAuth 授权，登录确认即可</div>
+        <div class="client-actions">
+          <button class="btn btn-sm btn-primary" data-quick-client="gemini" type="button">复制地址</button>
         </div>
       </div>
 
-      <div id="loginMsg" class="msg"></div>
-    </section>
-
-    <!-- Authenticated Console -->
-    <div id="consoleView" hidden>
-      <div id="globalMsg" class="msg" style="margin-top:0;margin-bottom:16px;"></div>
-
-      <!-- View 1: My Devices -->
-      <section id="viewDevices">
-        <div class="section-head">
-          <h1 class="section-title">我的设备</h1>
-          <div class="section-actions">
-            <button class="btn sm" id="refreshBtn" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
-              <span>刷新</span>
-            </button>
-            <button class="btn sm primary" id="openAddDeviceBtn" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-              <span>添加设备</span>
-            </button>
-          </div>
+      <div class="client-card">
+        <div class="client-head">
+          <span class="client-title">ChatGPT</span>
+          <span class="badge badge-chip">OAuth / Bearer</span>
         </div>
-
-        <div class="kpi-strip">
-          <div class="kpi-cell">
-            <span class="kpi-label">在线设备</span>
-            <span class="kpi-val" id="kpiOnline">0</span>
-          </div>
-          <div class="kpi-cell">
-            <span class="kpi-label">已绑设备</span>
-            <span class="kpi-val" id="kpiTotal">0</span>
-          </div>
-          <div class="kpi-cell">
-            <span class="kpi-label">已签发 MCP</span>
-            <span class="kpi-val" id="kpiMcp">0</span>
-          </div>
+        <div class="client-steps">1. 打开设置 → 连接器 → 创建自定义 MCP<br>2. 填上方 URL，支持 OAuth 或签发 Bearer Token</div>
+        <div class="client-actions">
+          <button class="btn btn-sm" data-quick-client="chatgpt-url" type="button">复制地址</button>
+          <button class="btn btn-sm btn-primary" data-quick-client="chatgpt-key" type="button">签发密钥</button>
         </div>
+      </div>
 
-        <div id="deviceGrid" class="device-grid"></div>
-
-        <div id="emptyDevices" class="empty-state" hidden>
-          <p>还没有绑定任何设备。</p>
-          <button class="btn primary" id="emptyAddDeviceBtn" type="button">添加设备</button>
+      <div class="client-card">
+        <div class="client-head">
+          <span class="client-title">Claude</span>
+          <span class="badge badge-chip">OAuth / CLI</span>
         </div>
-      </section>
-
-      <!-- View 2: MCP Connection Center -->
-      <section id="viewMcp" hidden>
-        <div class="section-head">
-          <h1 class="section-title">
-            <span>MCP 连接</span>
-            <span class="info-tip">
-              <button class="info-btn" type="button" aria-label="关于 MCP">i</button>
-              <span class="info-pop">签发 MCP 密钥后，可将你的 Mac、Linux 或云端设备直接接入 ChatGPT、Claude 或 Cursor。在线 CLI 节点支持设备直连与工具级白名单。</span>
-            </span>
-          </h1>
-          <div class="section-actions">
-            <button class="btn sm primary" id="openIssueMcpBtn" type="button">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
-              <span>签发 MCP 密钥</span>
-            </button>
-          </div>
+        <div class="client-steps">支持 Claude.ai 网页 OAuth 连接，或签发密钥生成 Claude Code CLI 命令</div>
+        <div class="client-actions">
+          <button class="btn btn-sm btn-primary" data-quick-client="claude" type="button">生成 CLI</button>
         </div>
+      </div>
 
-        <div class="endpoint-bar">
-          <div class="endpoint-left">
-            <span class="endpoint-label">统一 MCP 网关地址</span>
-            <span class="endpoint-url" id="hubEndpointUrl"></span>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <button class="btn sm" id="copyHubUrlBtn" type="button">复制地址</button>
-            <button class="btn sm primary" id="issueHubKeyBtn" type="button">签发网关密钥</button>
-          </div>
+      <div class="client-card">
+        <div class="client-head">
+          <span class="client-title">Cursor</span>
+          <span class="badge badge-chip">JSON 配置</span>
         </div>
-
-        <div id="grantsCard" class="grants-card" hidden>
-          <div id="grantsList"></div>
+        <div class="client-steps">签发设备密钥，一键复制标准 mcpServers JSON 写入 .cursor/mcp.json</div>
+        <div class="client-actions">
+          <button class="btn btn-sm btn-primary" data-quick-client="cursor" type="button">生成 JSON</button>
         </div>
-
-        <div id="emptyMcp" class="empty-state" hidden>
-          <p>尚未签发任何 MCP 密钥。</p>
-          <button class="btn primary" id="emptyIssueMcpBtn" type="button">签发 MCP 密钥</button>
-        </div>
-      </section>
+      </div>
     </div>
-  </main>
 
-  <footer class="page-footer">
-    <span>PiPiBot · 请仅向可信的 AI 客户端签发设备控制密钥，可随时一键撤销。</span>
-    <div style="display:flex;gap:14px;">
+    <div class="subhead">
+      <h3>已签发授权与密钥</h3>
+    </div>
+    <div id="grantsList" class="grants-list"></div>
+    <div id="grantsEmpty" class="empty-box" hidden>
+      <p>还没有活跃的 MCP 授权或密钥</p>
+      <button id="emptyIssueMcpBtn" class="btn btn-primary" type="button">签发第一个密钥</button>
+    </div>
+  </section>
+
+  <!-- ── Tab 3: Live MCP Tool Lab ────────────────────────────────── -->
+  <section id="viewLab" hidden>
+    <div class="section-head">
+      <div class="section-title-group">
+        <h1 class="section-title">在线调试</h1>
+      </div>
+      <div class="section-actions">
+        <button id="labRefreshBtn" class="btn btn-sm" type="button">刷新设备</button>
+      </div>
+    </div>
+
+    <div class="lab-grid">
+      <div class="panel">
+        <div class="field">
+          <label for="labDeviceSelect">目标设备</label>
+          <select id="labDeviceSelect"></select>
+        </div>
+        <div class="field">
+          <label>常用工具</label>
+          <div id="labToolPills" class="tool-pills"></div>
+        </div>
+        <div class="field">
+          <label for="labToolName">工具名称</label>
+          <input id="labToolName" class="input" type="text" value="system_info">
+        </div>
+        <div class="field">
+          <label for="labArgsInput">参数（JSON）</label>
+          <textarea id="labArgsInput" rows="4">{}</textarea>
+        </div>
+        <button id="labRunBtn" class="btn btn-primary" style="width:100%" type="button">执行工具</button>
+      </div>
+
+      <div class="panel">
+        <div class="console-head">
+          <div class="console-meta">
+            <span id="labStatusBadge" class="badge badge-chip">等待执行</span>
+            <span id="labLatency"></span>
+          </div>
+          <button id="labCopyOutBtn" class="btn btn-sm btn-ghost" type="button">复制结果</button>
+        </div>
+        <pre id="labOutput" class="console-out">选择一台在线设备并点击「执行工具」，即可实时验证 Mac / Linux 节点的 MCP 响应。</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<!-- ── Add Device Modal ──────────────────────────────────────────── -->
+<div id="addDeviceModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div class="modal-title">添加设备</div>
+      <button class="icon-btn" data-close="addDeviceModal" type="button" aria-label="关闭">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="field">
+      <div class="seg" id="addModeSeg">
+        <button class="active" data-mode="mac" type="button">Mac 客户端（推荐）</button>
+        <button data-mode="cli" type="button">Linux / 服务器 CLI</button>
+      </div>
+    </div>
+
+    <div id="addModeMac">
+      <div class="notice-blue">在 Mac 客户端登录同一账号后，无需额外命令行，自动上线并原生暴露文件、Shell、剪贴板、打开应用等 18 项 MCP 工具。</div>
+      <div class="modal-foot" style="justify-content:flex-start">
+        <a class="btn btn-primary" href="/download">下载 macOS 客户端</a>
+      </div>
+    </div>
+
+    <div id="addModeCli" hidden>
+      <div class="field">
+        <label>在目标机器终端运行</label>
+        <div class="code-box">
+          <code id="cliInstallCmd"></code>
+          <button id="copyCliCmdBtn" class="btn btn-sm copy-inline" type="button">复制</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ── Issue MCP Key Modal ───────────────────────────────────────── -->
+<div id="mcpModal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true">
+    <div class="modal-head">
+      <div class="modal-title">连接 AI 客户端 / 签发 MCP 密钥</div>
+      <button class="icon-btn" data-close="mcpModal" type="button" aria-label="关闭">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 6 6 18M6 6l12 12"/></svg>
+      </button>
+    </div>
+
+    <form id="mcpIssueForm">
+      <div class="field">
+        <label for="mcpTargetDevice">目标设备</label>
+        <select id="mcpTargetDevice"></select>
+      </div>
+      <div class="field">
+        <label for="mcpKeyName">连接名称</label>
+        <input id="mcpKeyName" class="input" type="text" placeholder="例如 chatgpt-macbook" required maxlength="64">
+      </div>
+      <div class="field">
+        <label>权限范围</label>
+        <div class="seg" id="mcpScopeSeg">
+          <button class="active" data-scope="control" type="button">完整控制</button>
+          <button data-scope="observe" type="button">只读查看</button>
+        </div>
+      </div>
+      <div id="mcpNodeToolsWrap" class="field" hidden>
+        <label>设备直连工具白名单</label>
+        <div id="mcpNodeTools" class="tool-grid"></div>
+      </div>
+      <div id="mcpFormErr" class="auth-status err"></div>
+      <div class="modal-foot">
+        <button class="btn" data-close="mcpModal" type="button">取消</button>
+        <button id="mcpSubmitBtn" class="btn btn-primary" type="submit">生成并签发</button>
+      </div>
+    </form>
+
+    <div id="mcpSecretView" hidden>
+      <div class="notice-amber">密钥仅显示一次，请立即复制到你的 AI 客户端中。</div>
+      <div class="field">
+        <div class="seg" id="clientPresetSeg">
+          <button class="active" data-preset="chatgpt" type="button">ChatGPT</button>
+          <button data-preset="gemini" type="button">Gemini OAuth</button>
+          <button data-preset="json" type="button">Claude / Cursor JSON</button>
+          <button data-preset="cli" type="button">Claude Code CLI</button>
+        </div>
+      </div>
+
+      <div id="presetChatgpt">
+        <div class="field">
+          <label>MCP 服务器 URL</label>
+          <div class="copy-row">
+            <code id="secretUrl"></code>
+            <button class="btn btn-sm" data-copy-el="secretUrl" type="button">复制</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Bearer Token</label>
+          <div class="copy-row">
+            <code id="secretToken"></code>
+            <button class="btn btn-sm btn-primary" data-copy-el="secretToken" type="button">复制</button>
+          </div>
+        </div>
+        <ol class="steps-list">
+          <li>1. 打开 ChatGPT → 设置 → 连接器（Connectors）→ 创建自定义 MCP</li>
+          <li>2. 填入上方 URL，鉴权选 Bearer Token 并粘贴密钥（也支持直接选 OAuth 授权）</li>
+        </ol>
+      </div>
+
+      <div id="presetGemini" hidden>
+        <div class="notice-blue">Gemini 仅使用标准 OAuth 2.1，无需填写上方 Bearer Token，直接填入服务器地址即可自动跳转授权页。</div>
+        <div class="field">
+          <label>Gemini MCP 服务器 URL</label>
+          <div class="copy-row">
+            <code id="secretGeminiUrl"></code>
+            <button class="btn btn-sm btn-primary" data-copy-el="secretGeminiUrl" type="button">复制</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="presetJson" hidden>
+        <div class="code-box">
+          <code id="secretJson"></code>
+          <button class="btn btn-sm copy-inline" data-copy-el="secretJson" type="button">复制</button>
+        </div>
+      </div>
+
+      <div id="presetCli" hidden>
+        <div class="code-box">
+          <code id="secretCli"></code>
+          <button class="btn btn-sm copy-inline" data-copy-el="secretCli" type="button">复制</button>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <button id="mcpDoneBtn" class="btn btn-primary" type="button">我已保存，完成</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<footer class="footer">
+  <div class="footer-inner">
+    <span>PiPiBot · 仅向可信的 AI 客户端授予设备控制权，所有 OAuth 授权与密钥均可随时一键撤销。</span>
+    <div class="footer-links">
       <a href="/download">客户端下载</a>
       <a href="/">官网首页</a>
     </div>
-  </footer>
+  </div>
+</footer>
 
-  <!-- Modal 1: Issue MCP Key (ChatGPT / Claude / Cursor) -->
-  <dialog id="mcpModal" class="modal" aria-labelledby="mcpModalTitle">
-    <div class="modal-head">
-      <h2 id="mcpModalTitle">签发 MCP 密钥</h2>
-      <button class="btn icon ghost" id="mcpCloseBtn" type="button" aria-label="关闭">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
+<script>
+const $ = (id) => document.getElementById(id);
+const ORIGIN = location.origin;
+const HUB_MCP_URL = ORIGIN + '/mcp';
 
-    <div class="modal-body">
-      <div id="mcpModalMsg" class="msg" style="margin-top:0;"></div>
+const LAB_PRESETS = [
+  { name: 'system_info', args: {} },
+  { name: 'node_info', args: {} },
+  { name: 'list_directory', args: { path: '~/Desktop' } },
+  { name: 'git_status', args: {} },
+  { name: 'get_clipboard', args: {} },
+  { name: 'run_shell', args: { command: 'uname -a && date' } },
+  { name: 'send_notification', args: { title: 'PiPiBot', message: 'MCP 远程连接测试成功' } },
+];
 
-      <!-- Step 1: Configuration Form -->
-      <form id="mcpIssueForm" class="field-group">
-        <div class="form-label">
-          <span>目标客户端</span>
-          <div class="preset-row" id="clientPresetRow">
-            <button type="button" class="preset-pill active" data-preset="chatgpt">ChatGPT</button>
-            <button type="button" class="preset-pill" data-preset="claude">Claude</button>
-            <button type="button" class="preset-pill" data-preset="cursor">Cursor</button>
-            <button type="button" class="preset-pill" data-preset="claude-code">Claude Code</button>
-            <button type="button" class="preset-pill" data-preset="custom">自定义</button>
-          </div>
-        </div>
+const state = {
+  token: localStorage.getItem('pipibot_access_token') || '',
+  user: null,
+  devices: [],
+  managedNodes: {},
+  hubKeys: [],
+  nodeGrants: {},
+  activeTab: 'devices',
+  mcpScope: 'control',
+  nodeToolCatalog: {},
+  lastSecret: null,
+};
 
-        <label class="form-label">
-          <span>授权名称</span>
-          <input id="mcpKeyName" class="input" type="text" required maxlength="64" placeholder="chatgpt-mac" autocomplete="off" />
-        </label>
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => el.classList.remove('show'), 2200);
+}
 
-        <label class="form-label">
-          <span>授权设备</span>
-          <select id="mcpTargetDevice" class="select"></select>
-        </label>
+async function copyText(text, label = '已复制') {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(label);
+  } catch {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand('copy');
+    ta.remove();
+    toast(label);
+  }
+}
 
-        <label class="form-label">
-          <span>权限级别</span>
-          <select id="mcpScopeSelect" class="select">
-            <option value="control">完整控制（执行命令、读写文件与工具调用）</option>
-            <option value="observe">只读查看（仅查看设备信息、文件与会话）</option>
-            <option value="custom" id="mcpCustomOpt" hidden>自选工具（按设备工具白名单精确授权）</option>
-          </select>
-        </label>
+async function api(path, opts = {}) {
+  const headers = Object.assign({ 'Content-Type': 'application/json' }, opts.headers || {});
+  if (state.token) headers.Authorization = 'Bearer ' + state.token;
+  const r = await fetch(path, Object.assign({}, opts, { headers }));
+  const data = await r.json().catch(() => ({}));
+  return { ok: r.ok, status: r.status, data };
+}
 
-        <div id="mcpToolPicker" class="tool-box" hidden>
-          <div class="field-row">
-            <input id="mcpToolSearch" class="input" type="text" placeholder="搜索工具" style="height:34px;" />
-            <button type="button" class="btn sm" id="mcpSelectAllBtn">全选</button>
-            <button type="button" class="btn sm ghost" id="mcpClearToolsBtn">清空</button>
-          </div>
-          <div id="mcpToolList" class="tool-list"></div>
-        </div>
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
 
-        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
-          <button type="button" class="btn ghost" id="mcpCancelBtn">取消</button>
-          <button type="submit" class="btn primary" id="mcpSubmitBtn">生成密钥</button>
-        </div>
-      </form>
+function platformIcon(p) {
+  if (p === 'ios') return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="6" y="2" width="12" height="20" rx="3"/><path d="M10 18h4"/></svg>';
+  if (p === 'linux') return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><circle cx="7" cy="7.5" r="1"/><circle cx="7" cy="16.5" r="1"/></svg>';
+  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>';
+}
 
-      <!-- Step 2: One-Time Secret Copy Sheet -->
-      <div id="mcpSecretView" class="field-group" hidden>
-        <div class="secret-notice">密钥仅显示一次，请立即复制到你的客户端中。</div>
+function setTab(tab) {
+  state.activeTab = tab;
+  $('viewDevices').hidden = tab !== 'devices';
+  $('viewMcp').hidden = tab !== 'mcp';
+  $('viewLab').hidden = tab !== 'lab';
+  document.querySelectorAll('.nav-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tab === tab);
+  });
+  if (tab === 'lab') populateLabDevices();
+}
 
-        <div class="format-tabs" id="secretFormatTabs">
-          <button type="button" class="format-tab active" data-fmt="chatgpt">ChatGPT</button>
-          <button type="button" class="format-tab" data-fmt="json">Claude / Cursor JSON</button>
-          <button type="button" class="format-tab" data-fmt="cli">Claude Code CLI</button>
-        </div>
+function deviceNameByHostId(hostId) {
+  if (!hostId) return '全部设备';
+  const d = state.devices.find((x) => x.hostId === hostId);
+  return d ? d.name : hostId;
+}
 
-        <div id="fmtChatgpt" class="field-group">
-          <div class="form-label">
-            <span>MCP 服务器 URL</span>
-            <div class="copy-field">
-              <code id="secretUrlCode"></code>
-              <button type="button" class="btn sm" id="copySecretUrlBtn">复制</button>
-            </div>
-          </div>
-          <div class="form-label">
-            <span>Bearer Token</span>
-            <div class="copy-field">
-              <code id="secretTokenCode"></code>
-              <button type="button" class="btn sm primary" id="copySecretTokenBtn">复制</button>
-            </div>
-          </div>
-          <ol class="steps-ol">
-            <li>打开 ChatGPT → 设置 → 连接器（Connectors）→ 创建自定义 MCP</li>
-            <li>粘贴上方服务器 URL，鉴权方式选择 Bearer Token 并粘贴密钥</li>
-          </ol>
-        </div>
+function isMcpReady(dev) {
+  return Boolean(dev.isOnline && state.managedNodes[dev.hostId]);
+}
 
-        <div id="fmtJson" class="field-group" hidden>
-          <textarea id="secretJsonArea" class="textarea" rows="9" readonly></textarea>
-          <div style="display:flex;justify-content:flex-end;">
-            <button type="button" class="btn primary sm" id="copySecretJsonBtn">复制 JSON 配置</button>
-          </div>
-        </div>
+function totalGrantCount() {
+  let n = state.hubKeys.length;
+  for (const list of Object.values(state.nodeGrants)) n += list.length;
+  return n;
+}
 
-        <div id="fmtCli" class="field-group" hidden>
-          <textarea id="secretCliArea" class="textarea" rows="3" readonly></textarea>
-          <div style="display:flex;justify-content:flex-end;">
-            <button type="button" class="btn primary sm" id="copySecretCliBtn">复制 CLI 命令</button>
-          </div>
-        </div>
+function renderTopStatus() {
+  const online = state.devices.filter((d) => d.isOnline).length;
+  const mcpReady = state.devices.filter(isMcpReady).length;
+  $('liveRelayPill').hidden = !state.user;
+  $('liveRelayDot').className = online > 0 ? 'pulse-dot' : 'pulse-dot off';
+  $('liveRelayText').textContent = online > 0 ? online + ' 台在线' : '暂无在线';
+  $('tabDevCount').textContent = online + '/' + state.devices.length;
+  $('tabMcpCount').textContent = String(totalGrantCount());
+  $('statOnline').textContent = String(online);
+  $('statOnlineNote').textContent = online > 0 ? '实时连通' : '';
+  $('statTotal').textContent = String(state.devices.length);
+  $('statMcpReady').textContent = String(mcpReady);
+  $('statMcp').textContent = String(totalGrantCount());
+}
 
-        <div style="display:flex;justify-content:flex-end;padding-top:4px;border-top:1px solid var(--border);">
-          <button type="button" class="btn" id="mcpSecretDoneBtn">我已保存，完成</button>
-        </div>
-      </div>
-    </div>
-  </dialog>
+function renderDevices() {
+  renderTopStatus();
+  const grid = $('deviceGrid');
+  grid.innerHTML = '';
+  $('deviceEmpty').hidden = state.devices.length > 0;
 
-  <!-- Modal 2: Add Device -->
-  <dialog id="addDeviceModal" class="modal" aria-labelledby="addDeviceTitle">
-    <div class="modal-head">
-      <h2 id="addDeviceTitle">添加设备</h2>
-      <button class="btn icon ghost" id="addDeviceCloseBtn" type="button" aria-label="关闭">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
-      </button>
-    </div>
-    <div class="modal-body">
-      <div class="format-tabs" id="addDeviceTabs">
-        <button type="button" class="format-tab active" data-addtab="mac">Mac 客户端</button>
-        <button type="button" class="format-tab" data-addtab="cli">命令行 / Linux / 服务器</button>
-      </div>
+  state.devices.forEach((dev) => {
+    const node = state.managedNodes[dev.hostId];
+    const ready = Boolean(dev.isOnline && node);
+    const card = document.createElement('article');
+    card.className = 'device-card';
 
-      <div id="addTabMac" class="field-group">
-        <ol class="steps-ol">
-          <li>下载并安装 PiPiBot Mac 客户端</li>
-          <li>打开 <b>设置 → 连接与设备</b>，登录当前账号即可自动上线</li>
-        </ol>
-        <div style="display:flex;justify-content:flex-end;">
-          <a class="btn primary" href="/download">前往下载 Mac 客户端</a>
-        </div>
-      </div>
+    const rt = dev.runtime;
+    const hwLine = rt && rt.cores && rt.memoryMB
+      ? rt.cores + ' 核 · ' + Math.round(rt.memoryMB / 1024) + ' GB · ' + (rt.arch || '')
+      : '';
+    const toolsList = (rt && Array.isArray(rt.tools) && rt.tools.length) ? rt.tools : (dev.capabilities || []);
+    const chipsHtml = toolsList.slice(0, 6).map((c) => '<span class="badge badge-chip">' + esc(c) + '</span>').join('') +
+      (toolsList.length > 6 ? '<span class="badge badge-chip">+' + (toolsList.length - 6) + '</span>' : '');
 
-      <div id="addTabCli" class="field-group" hidden>
-        <label class="form-label">
-          <span>设备系统</span>
-          <select id="installPlatform" class="select">
-            <option value="unix">macOS / Linux（支持节点直连 MCP）</option>
-            <option value="windows">Windows（Node.js 22.6+）</option>
-            <option value="edge">路由器 / 树莓派 / 嵌入式设备</option>
-          </select>
-        </label>
-        <textarea id="cliInstallCmd" class="textarea" rows="3" readonly></textarea>
-        <div style="display:flex;justify-content:flex-end;">
-          <button type="button" class="btn primary" id="copyCliCmdBtn">复制安装命令</button>
-        </div>
-      </div>
-    </div>
-  </dialog>
+    card.innerHTML =
+      '<div class="device-top">' +
+        '<div class="device-icon">' + platformIcon(dev.platform) + '</div>' +
+        '<div class="device-main">' +
+          '<div class="device-name-row">' +
+            '<span class="device-name">' + esc(dev.name) + '</span>' +
+            '<span class="badge ' + (dev.isOnline ? 'badge-online' : 'badge-offline') + '"><span class="dot"></span>' + (ready ? '在线 · MCP 就绪' : dev.isOnline ? '在线' : '离线') + '</span>' +
+            (node?.version ? '<span class="badge badge-chip">v' + esc(node.version) + '</span>' : '') +
+          '</div>' +
+          '<div class="device-meta">' + esc(dev.platform.toUpperCase()) + ' · ' + esc(dev.hostId) + (hwLine ? ' · ' + esc(hwLine) : '') + '</div>' +
+        '</div>' +
+      '</div>' +
+      (dev.workspacePath ? '<div class="device-workspace" title="' + esc(dev.workspacePath) + '">' + esc(dev.workspacePath) + '</div>' : '') +
+      '<div class="caps-row">' + chipsHtml + '</div>' +
+      '<div class="device-foot">' +
+        '<div class="device-foot-left">' +
+          '<button class="btn btn-primary btn-sm" data-act="issue">连接 AI</button>' +
+          (ready ? '<button class="btn btn-sm" data-act="lab">在线试调</button>' : '') +
+          '<button class="btn btn-ghost btn-sm" data-act="copy-url">复制地址</button>' +
+        '</div>' +
+        '<button class="btn btn-danger btn-sm" data-act="remove">移除</button>' +
+      '</div>';
 
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
-
-  <script>
-    const params = new URLSearchParams(location.search);
-    const pendingUserCode = (params.get('code') || '').trim().toUpperCase();
-    const justApproved = params.get('approved') === '1';
-    const setupParam = params.get('setup') || '';
-    const initialTabParam = params.get('tab') === 'mcp' || location.pathname === '/mcp-hub' ? 'mcp' : 'devices';
-
-    const state = {
-      user: null,
-      devices: [],
-      managedNodes: {},
-      hubKeys: [],
-      nodeGrantsByHost: {},
-      activeTab: initialTabParam,
-      selectedPreset: 'chatgpt',
-      nodeTools: [],
-      selectedTools: new Set(),
-      activeSecret: null,
+    card.querySelector('[data-act="issue"]').onclick = () => openMcpModal(dev.hostId, 'chatgpt');
+    const labBtn = card.querySelector('[data-act="lab"]');
+    if (labBtn) {
+      labBtn.onclick = () => {
+        setTab('lab');
+        $('labDeviceSelect').value = dev.hostId;
+        selectLabPreset(LAB_PRESETS[0]);
+        runLabTest();
+      };
+    }
+    card.querySelector('[data-act="copy-url"]').onclick = () => {
+      const url = node?.mcpAdmin ? ORIGIN + '/mcp/' + dev.hostId : HUB_MCP_URL;
+      copyText(url, 'MCP 地址已复制');
     };
+    card.querySelector('[data-act="remove"]').onclick = async () => {
+      if (!confirm('确认移除设备「' + dev.name + '」？')) return;
+      const r = await api('/api/devices/' + encodeURIComponent(dev.id), { method: 'DELETE' });
+      if (!r.ok) return toast('移除失败');
+      toast('设备已移除');
+      await refreshAll();
+    };
+    grid.appendChild(card);
+  });
+}
 
-    const $ = (id) => document.getElementById(id);
+function renderMcpGrants() {
+  renderTopStatus();
+  $('hubEndpointText').textContent = HUB_MCP_URL;
 
-    // Theme persistence
-    function applyTheme(theme) {
-      if (theme === 'dark' || theme === 'light') {
-        document.documentElement.setAttribute('data-theme', theme);
-        localStorage.setItem('pipibot_theme', theme);
+  const listEl = $('grantsList');
+  listEl.innerHTML = '';
+
+  const rows = [];
+  state.hubKeys.forEach((k) => {
+    const isOAuth = k.name.endsWith(' OAuth');
+    rows.push({
+      kind: 'hub',
+      id: k.id,
+      name: k.name,
+      deviceLabel: deviceNameByHostId(k.targetHostId),
+      modeLabel: isOAuth ? 'OAuth 2.1' : (k.targetHostId ? '设备专属密钥' : '统一网关密钥'),
+      isOAuth,
+      scopeLabel: k.scope === 'observe' ? '只读查看' : '完整控制',
+      endpoint: HUB_MCP_URL,
+      prefix: k.tokenPrefix,
+      lastUsed: k.lastUsedAt ? '最近使用 ' + k.lastUsedAt.slice(0, 16).replace('T', ' ') : '尚未调用',
+    });
+  });
+
+  Object.entries(state.nodeGrants).forEach(([hostId, grants]) => {
+    grants.forEach((g) => {
+      rows.push({
+        kind: 'node',
+        hostId,
+        id: g.id,
+        name: g.name,
+        deviceLabel: deviceNameByHostId(hostId),
+        modeLabel: '节点直连',
+        isOAuth: false,
+        scopeLabel: g.tools?.length ? g.tools.length + ' 项工具' : '自定义工具',
+        endpoint: ORIGIN + '/mcp/' + hostId,
+        prefix: g.id,
+        lastUsed: '',
+      });
+    });
+  });
+
+  $('grantsEmpty').hidden = rows.length > 0;
+  rows.forEach((row) => {
+    const el = document.createElement('div');
+    el.className = 'grant-row';
+    el.innerHTML =
+      '<div class="grant-info">' +
+        '<div class="grant-title-row">' +
+          '<span class="grant-name">' + esc(row.name) + '</span>' +
+          '<span class="badge ' + (row.isOAuth ? 'badge-oauth' : 'badge-chip') + '">' + esc(row.modeLabel) + '</span>' +
+          '<span class="badge badge-chip">' + esc(row.deviceLabel) + '</span>' +
+          '<span class="badge badge-chip">' + esc(row.scopeLabel) + '</span>' +
+        '</div>' +
+        '<div class="grant-meta">' +
+          '<span>' + esc(row.endpoint) + '</span>' +
+          '<span>' + esc(row.prefix) + '</span>' +
+          (row.lastUsed ? '<span>' + esc(row.lastUsed) + '</span>' : '') +
+        '</div>' +
+      '</div>' +
+      '<div class="grant-actions">' +
+        '<button class="btn btn-ghost btn-sm" data-act="copy">复制地址</button>' +
+        '<button class="btn btn-danger btn-sm" data-act="revoke">撤销</button>' +
+      '</div>';
+
+    el.querySelector('[data-act="copy"]').onclick = () => copyText(row.endpoint, 'MCP 地址已复制');
+    el.querySelector('[data-act="revoke"]').onclick = async () => {
+      if (!confirm('撤销「' + row.name + '」？撤销后该 AI 客户端将立即失去访问权限。')) return;
+      if (row.kind === 'hub') {
+        const r = await api('/api/mcp/keys/' + encodeURIComponent(row.id), { method: 'DELETE' });
+        if (!r.ok) return toast('撤销失败');
       } else {
-        document.documentElement.removeAttribute('data-theme');
+        const r = await api('/api/devices/' + encodeURIComponent(row.hostId) + '/mcp', {
+          method: 'PUT',
+          body: JSON.stringify({ action: 'revoke', id: row.id }),
+        });
+        if (!r.ok) return toast('撤销失败');
       }
-    }
-    const savedTheme = localStorage.getItem('pipibot_theme');
-    if (savedTheme) applyTheme(savedTheme);
-    $('themeBtn').onclick = () => {
-      const cur = document.documentElement.getAttribute('data-theme') ||
-        (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-      applyTheme(cur === 'dark' ? 'light' : 'dark');
+      toast('已撤销');
+      await refreshAll();
     };
+    listEl.appendChild(el);
+  });
+}
 
-    function toast(text) {
-      const el = $('toast');
-      el.textContent = text;
-      el.classList.add('show');
-      clearTimeout(toast._t);
-      toast._t = setTimeout(() => el.classList.remove('show'), 2000);
+function populateLabDevices() {
+  const sel = $('labDeviceSelect');
+  const prev = sel.value;
+  sel.innerHTML = '';
+  const readyDevices = state.devices.filter(isMcpReady);
+  if (readyDevices.length === 0) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = '暂无在线的 MCP 就绪设备';
+    sel.appendChild(opt);
+    $('labRunBtn').disabled = true;
+    return;
+  }
+  $('labRunBtn').disabled = false;
+  readyDevices.forEach((d) => {
+    const opt = document.createElement('option');
+    opt.value = d.hostId;
+    opt.textContent = d.name + ' (' + d.platform.toUpperCase() + ' · 在线)';
+    sel.appendChild(opt);
+  });
+  if (prev && readyDevices.some((d) => d.hostId === prev)) sel.value = prev;
+}
+
+function selectLabPreset(preset) {
+  $('labToolName').value = preset.name;
+  $('labArgsInput').value = JSON.stringify(preset.args, null, 2);
+  document.querySelectorAll('#labToolPills .tool-pill').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.tool === preset.name);
+  });
+}
+
+function initLabPresets() {
+  const wrap = $('labToolPills');
+  wrap.innerHTML = '';
+  LAB_PRESETS.forEach((preset, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'tool-pill' + (idx === 0 ? ' active' : '');
+    btn.dataset.tool = preset.name;
+    btn.textContent = preset.name;
+    btn.onclick = () => selectLabPreset(preset);
+    wrap.appendChild(btn);
+  });
+}
+
+async function runLabTest() {
+  const hostId = $('labDeviceSelect').value;
+  const tool = $('labToolName').value.trim();
+  if (!hostId || !tool) return toast('请先选择在线设备');
+  let args = {};
+  try {
+    args = JSON.parse($('labArgsInput').value || '{}');
+  } catch {
+    return toast('参数 JSON 格式不正确');
+  }
+  $('labRunBtn').disabled = true;
+  $('labStatusBadge').textContent = '执行中…';
+  $('labStatusBadge').className = 'badge badge-oauth';
+  $('labLatency').textContent = '';
+  $('labOutput').textContent = '正在通过中继调用 ' + tool + ' …';
+
+  const r = await api('/api/mcp/test', {
+    method: 'POST',
+    body: JSON.stringify({ hostId, tool, arguments: args }),
+  });
+  $('labRunBtn').disabled = false;
+  if (!r.ok || !r.data.ok) {
+    $('labStatusBadge').textContent = '失败 ' + r.status;
+    $('labStatusBadge').className = 'badge badge-offline';
+    $('labOutput').textContent = JSON.stringify(r.data, null, 2);
+    return;
+  }
+  $('labStatusBadge').textContent = '200 OK';
+  $('labStatusBadge').className = 'badge badge-online';
+  $('labLatency').textContent = (r.data.durationMs || 0) + ' ms · ' + (r.data.device?.name || '');
+
+  // Pretty-print nested JSON inside MCP text content if applicable
+  const reply = r.data.reply;
+  const firstText = reply?.result?.content?.[0]?.text;
+  if (typeof firstText === 'string') {
+    try {
+      $('labOutput').textContent = JSON.stringify(JSON.parse(firstText), null, 2);
+      return;
+    } catch {}
+    $('labOutput').textContent = firstText;
+    return;
+  }
+  $('labOutput').textContent = JSON.stringify(reply, null, 2);
+}
+
+async function loadNodeMcpAdmin(hostId) {
+  const r = await api('/api/devices/' + encodeURIComponent(hostId) + '/mcp');
+  if (!r.ok || !r.data) return;
+  state.nodeGrants[hostId] = Array.isArray(r.data.grants) ? r.data.grants : [];
+  if (Array.isArray(r.data.tools)) state.nodeToolCatalog[hostId] = r.data.tools;
+}
+
+async function refreshAll() {
+  const r = await api('/api/auth/me');
+  if (!r.ok || !r.data.user) {
+    state.user = null;
+    showAuthView();
+    return;
+  }
+  state.user = r.data.user;
+  state.devices = Array.isArray(r.data.devices) ? r.data.devices : [];
+  state.managedNodes = r.data.managedNodes || {};
+  state.hubKeys = Array.isArray(r.data.mcpKeys) ? r.data.mcpKeys : [];
+  if (r.data.accessToken) {
+    state.token = r.data.accessToken;
+    localStorage.setItem('pipibot_access_token', state.token);
+  }
+  state.nodeGrants = {};
+  const adminHosts = Object.entries(state.managedNodes)
+    .filter(([, meta]) => meta?.mcpAdmin)
+    .map(([hid]) => hid);
+  await Promise.all(adminHosts.map((hid) => loadNodeMcpAdmin(hid)));
+
+  showAppView();
+  renderDevices();
+  renderMcpGrants();
+  populateLabDevices();
+}
+
+function showAuthView() {
+  $('viewAuth').hidden = false;
+  $('viewDevices').hidden = true;
+  $('viewMcp').hidden = true;
+  $('viewLab').hidden = true;
+  $('navTabs').hidden = true;
+  $('liveRelayPill').hidden = true;
+  $('userChip').hidden = true;
+  $('logoutBtn').hidden = true;
+  $('downloadLink').hidden = false;
+}
+
+function showAppView() {
+  $('viewAuth').hidden = true;
+  $('navTabs').hidden = false;
+  $('userChip').hidden = false;
+  $('logoutBtn').hidden = false;
+  $('downloadLink').hidden = true;
+  $('userChip').textContent = state.user.email || state.user.displayName || '已登录';
+  setTab(state.activeTab);
+}
+
+// ─── MCP Issuance Modal ────────────────────────────────────────────
+function renderNodeToolPicker(hostId) {
+  const wrap = $('mcpNodeToolsWrap');
+  const box = $('mcpNodeTools');
+  const meta = hostId ? state.managedNodes[hostId] : null;
+  const tools = hostId ? state.nodeToolCatalog[hostId] : null;
+  if (!meta?.mcpAdmin || !Array.isArray(tools) || !tools.length) {
+    wrap.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  wrap.hidden = false;
+  box.innerHTML = '';
+  tools.slice(0, 36).forEach((t) => {
+    const label = document.createElement('label');
+    label.className = 'tool-item';
+    const checked = state.mcpScope === 'control' ? true : Boolean(t.observe);
+    label.innerHTML = '<input type="checkbox" value="' + esc(t.name) + '"' + (checked ? ' checked' : '') + '><span>' + esc(t.name) + '</span>';
+    box.appendChild(label);
+  });
+}
+
+function openMcpModal(preselectHostId = '', defaultPreset = 'chatgpt') {
+  $('mcpFormErr').textContent = '';
+  $('mcpIssueForm').hidden = false;
+  $('mcpSecretView').hidden = true;
+  $('mcpKeyName').value = '';
+  state.mcpScope = 'control';
+  state.defaultSecretPreset = defaultPreset;
+  document.querySelectorAll('#mcpScopeSeg button').forEach((b) => b.classList.toggle('active', b.dataset.scope === 'control'));
+
+  const sel = $('mcpTargetDevice');
+  sel.innerHTML = '';
+  const allOpt = document.createElement('option');
+  allOpt.value = '';
+  allOpt.textContent = '全部设备（统一网关自动路由）';
+  sel.appendChild(allOpt);
+  state.devices.forEach((d) => {
+    const opt = document.createElement('option');
+    opt.value = d.hostId;
+    const ready = isMcpReady(d);
+    opt.textContent = d.name + (ready ? ' · 在线 MCP 就绪' : d.isOnline ? ' · 在线' : ' · 离线');
+    sel.appendChild(opt);
+  });
+  sel.value = preselectHostId || '';
+  renderNodeToolPicker(sel.value);
+  $('mcpModal').hidden = false;
+  $('mcpKeyName').focus();
+}
+
+function showMcpSecret(endpoint, token, keyName) {
+  state.lastSecret = { endpoint, token, keyName };
+  $('secretUrl').textContent = endpoint;
+  $('secretGeminiUrl').textContent = HUB_MCP_URL;
+  $('secretToken').textContent = token;
+  const serverKey = ('pipibot-' + keyName.toLowerCase().replace(/[^a-z0-9]+/g, '-')).replace(/-+$/g, '') || 'pipibot';
+  $('secretJson').textContent = JSON.stringify({
+    mcpServers: {
+      [serverKey]: {
+        url: endpoint,
+        headers: { Authorization: 'Bearer ' + token },
+      },
+    },
+  }, null, 2);
+  $('secretCli').textContent = 'claude mcp add --transport http ' + serverKey + ' ' + endpoint + ' --header "Authorization: Bearer ' + token + '"';
+
+  $('mcpIssueForm').hidden = true;
+  $('mcpSecretView').hidden = false;
+  switchSecretPreset(state.defaultSecretPreset || 'chatgpt');
+}
+
+function switchSecretPreset(preset) {
+  document.querySelectorAll('#clientPresetSeg button').forEach((b) => b.classList.toggle('active', b.dataset.preset === preset));
+  $('presetChatgpt').hidden = preset !== 'chatgpt';
+  $('presetGemini').hidden = preset !== 'gemini';
+  $('presetJson').hidden = preset !== 'json';
+  $('presetCli').hidden = preset !== 'cli';
+}
+
+// ─── Event Wiring ──────────────────────────────────────────────────
+$('themeBtn').onclick = () => {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('pipibot_theme', next);
+};
+
+document.querySelectorAll('.nav-tab').forEach((btn) => {
+  btn.onclick = () => setTab(btn.dataset.tab);
+});
+
+document.querySelectorAll('.info-btn').forEach((btn) => {
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const pop = $(btn.dataset.tip);
+    const willShow = pop.hidden;
+    document.querySelectorAll('.info-pop').forEach((p) => (p.hidden = true));
+    pop.hidden = !willShow;
+  };
+});
+document.addEventListener('click', () => {
+  document.querySelectorAll('.info-pop').forEach((p) => (p.hidden = true));
+});
+
+document.querySelectorAll('[data-close]').forEach((btn) => {
+  btn.onclick = () => ($(btn.dataset.close).hidden = true);
+});
+document.querySelectorAll('.modal-backdrop').forEach((bg) => {
+  bg.onclick = (e) => { if (e.target === bg) bg.hidden = true; };
+});
+document.querySelectorAll('[data-copy-el]').forEach((btn) => {
+  btn.onclick = () => copyText($(btn.dataset.copyEl).textContent || '');
+});
+
+$('refreshBtn').onclick = async () => { await refreshAll(); toast('状态已更新'); };
+$('labRefreshBtn').onclick = async () => { await refreshAll(); toast('设备已刷新'); };
+$('openAddDeviceBtn').onclick = () => openAddDeviceModal();
+$('emptyAddDeviceBtn').onclick = () => openAddDeviceModal();
+$('openIssueMcpBtn').onclick = () => openMcpModal('', 'chatgpt');
+$('issueHubKeyBtn').onclick = () => openMcpModal('', 'chatgpt');
+$('emptyIssueMcpBtn').onclick = () => openMcpModal('', 'chatgpt');
+$('openLabFromMcpBtn').onclick = () => setTab('lab');
+$('copyHubEndpointBtn').onclick = () => copyText(HUB_MCP_URL, 'MCP 地址已复制');
+$('labRunBtn').onclick = runLabTest;
+$('labCopyOutBtn').onclick = () => copyText($('labOutput').textContent || '', '结果已复制');
+
+document.querySelectorAll('[data-quick-client]').forEach((btn) => {
+  btn.onclick = () => {
+    const mode = btn.dataset.quickClient;
+    if (mode === 'gemini' || mode === 'chatgpt-url') {
+      copyText(HUB_MCP_URL, 'MCP 地址已复制');
+    } else if (mode === 'chatgpt-key') {
+      openMcpModal('', 'chatgpt');
+    } else if (mode === 'claude') {
+      openMcpModal('', 'cli');
+    } else if (mode === 'cursor') {
+      openMcpModal('', 'json');
     }
+  };
+});
 
-    function showMsg(id, text, kind) {
-      const el = $(id);
-      if (!el) return;
-      if (!text) { el.className = 'msg'; el.textContent = ''; return; }
-      el.textContent = text;
-      el.className = 'msg show ' + (kind || '');
-    }
+function openAddDeviceModal() {
+  $('cliInstallCmd').textContent = 'curl -fsSL ' + ORIGIN + '/install.sh | sh';
+  $('addDeviceModal').hidden = false;
+}
+$('copyCliCmdBtn').onclick = () => copyText($('cliInstallCmd').textContent, '安装命令已复制');
+document.querySelectorAll('#addModeSeg button').forEach((btn) => {
+  btn.onclick = () => {
+    document.querySelectorAll('#addModeSeg button').forEach((b) => b.classList.toggle('active', b === btn));
+    $('addModeMac').hidden = btn.dataset.mode !== 'mac';
+    $('addModeCli').hidden = btn.dataset.mode !== 'cli';
+  };
+});
 
-    function escapeHtml(s) {
-      return String(s || '').replace(/[&<>"']/g, (c) => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
-    }
+$('mcpTargetDevice').onchange = (e) => renderNodeToolPicker(e.target.value);
+document.querySelectorAll('#mcpScopeSeg button').forEach((btn) => {
+  btn.onclick = () => {
+    state.mcpScope = btn.dataset.scope;
+    document.querySelectorAll('#mcpScopeSeg button').forEach((b) => b.classList.toggle('active', b === btn));
+    renderNodeToolPicker($('mcpTargetDevice').value);
+  };
+});
+document.querySelectorAll('#clientPresetSeg button').forEach((btn) => {
+  btn.onclick = () => switchSecretPreset(btn.dataset.preset);
+});
 
-    async function copyText(text, label) {
-      try {
-        await navigator.clipboard.writeText(text);
-        toast(label || '已复制');
-      } catch {
-        toast('请手动选择并复制');
-      }
-    }
-
-    function authHeaders(extra) {
-      const token = localStorage.getItem('pipibot_access_token') || '';
-      return Object.assign({}, extra || {}, token ? { Authorization: 'Bearer ' + token } : {});
-    }
-
-    function platformSvg(p) {
-      if (p === 'ios') {
-        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2.5"/><path d="M11 18h2"/></svg>';
-      }
-      if (p === 'linux') {
-        return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/></svg>';
-      }
-      return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M2 20h20"/></svg>';
-    }
-
-    // Navigation Tabs
-    function setTab(tab) {
-      state.activeTab = tab === 'mcp' ? 'mcp' : 'devices';
-      for (const btn of document.querySelectorAll('#consoleNav .seg-btn')) {
-        btn.classList.toggle('active', btn.dataset.tab === state.activeTab);
-      }
-      $('viewDevices').hidden = state.activeTab !== 'devices';
-      $('viewMcp').hidden = state.activeTab !== 'mcp';
-    }
-    for (const btn of document.querySelectorAll('#consoleNav .seg-btn')) {
-      btn.onclick = () => setTab(btn.dataset.tab);
-    }
-
-    // Device Flow Banner
-    if (pendingUserCode) {
-      $('deviceCodeBanner').hidden = false;
-      $('deviceCodeDisplay').textContent = pendingUserCode;
-    }
-
-    // OAuth & Email OTP
-    async function loadProviders() {
-      try {
-        const p = await (await fetch('/api/auth/providers')).json();
-        $('btnApple').hidden = !p.apple;
-        $('btnGithub').hidden = !p.github;
-        $('btnGoogle').hidden = !p.google;
-        const anyOAuth = Boolean(p.apple || p.github || p.google);
-        $('oauthStack').hidden = !anyOAuth;
-        $('oauthDivider').hidden = !anyOAuth;
-      } catch {}
-    }
-
-    function startOAuth(provider) {
-      const q = new URLSearchParams({ redirect: '/devices' });
-      if (pendingUserCode) q.set('code', pendingUserCode);
-      location.href = '/api/auth/oauth/' + provider + '/start?' + q.toString();
-    }
-    $('btnGoogle').onclick = () => startOAuth('google');
-    $('btnGithub').onclick = () => startOAuth('github');
-    $('btnApple').onclick = () => startOAuth('apple');
-
-    let otpTimer = null;
-    $('sendOtpBtn').onclick = async () => {
-      const email = $('emailInput').value.trim();
-      if (!email) return showMsg('loginMsg', '请输入有效的邮箱地址', 'err');
-      const btn = $('sendOtpBtn');
-      btn.disabled = true;
-      btn.textContent = '发送中…';
-      try {
-        const data = await (await fetch('/api/auth/email/send', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email }),
-        })).json();
-        if (!data.ok) {
-          btn.disabled = false;
-          btn.textContent = '获取验证码';
-          return showMsg('loginMsg', data.error || '发送失败', 'err');
-        }
-        $('otpRow').hidden = false;
-        $('otpInput').focus();
-        showMsg('loginMsg', '验证码已发送' + (data.devCode ? '（测试码：' + data.devCode + '）' : ''), 'ok');
-        let sec = 60;
-        btn.textContent = sec + 's';
-        clearInterval(otpTimer);
-        otpTimer = setInterval(() => {
-          sec -= 1;
-          if (sec <= 0) {
-            clearInterval(otpTimer);
-            btn.disabled = false;
-            btn.textContent = '重新发送';
-          } else {
-            btn.textContent = sec + 's';
-          }
-        }, 1000);
-      } catch {
-        btn.disabled = false;
-        btn.textContent = '获取验证码';
-        showMsg('loginMsg', '网络异常，请重试', 'err');
-      }
-    };
-
-    async function verifyOtp() {
-      const email = $('emailInput').value.trim();
-      const code = $('otpInput').value.trim();
-      if (!code) return showMsg('loginMsg', '请输入 6 位验证码', 'err');
-      $('verifyOtpBtn').disabled = true;
-      try {
-        const data = await (await fetch('/api/auth/email/verify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, code, clientLabel: 'Web Console' }),
-        })).json();
-        if (!data.ok) {
-          showMsg('loginMsg', data.error || '验证码不正确', 'err');
-        } else {
-          localStorage.setItem('pipibot_access_token', data.accessToken);
-          await refreshMe();
-          if (pendingUserCode) await approveDeviceCode();
-        }
-      } catch {
-        showMsg('loginMsg', '验证失败，请重试', 'err');
-      } finally {
-        $('verifyOtpBtn').disabled = false;
-      }
-    }
-    $('verifyOtpBtn').onclick = verifyOtp;
-    $('otpInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') verifyOtp(); });
-
-    async function approveDeviceCode() {
-      if (!pendingUserCode) return;
-      const data = await (await fetch('/api/auth/device/approve', {
-        method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ userCode: pendingUserCode }),
-      })).json();
-      if (data.ok) {
-        $('approveDeviceBtn').hidden = true;
-        showMsg('globalMsg', '设备授权码 ' + pendingUserCode + ' 已确认，可返回客户端继续使用。', 'ok');
-      } else {
-        showMsg('globalMsg', data.error || '授权失败', 'err');
-      }
-    }
-    $('approveDeviceBtn').onclick = approveDeviceCode;
-
-    // Fetch Account, Devices & All MCP Grants
-    async function refreshMe() {
-      let res = await fetch('/api/auth/me', { headers: authHeaders() });
-      if (localStorage.getItem('pipibot_access_token') && res.status === 401) {
-        localStorage.removeItem('pipibot_access_token');
-        res = await fetch('/api/auth/me');
-      }
-      if (!res.ok) {
-        state.user = null;
-        $('stage').classList.add('centered');
-        $('loginCard').hidden = false;
-        $('consoleView').hidden = true;
-        $('consoleNav').hidden = true;
-        $('userChip').hidden = true;
-        $('downloadNavLink').hidden = false;
+$('mcpIssueForm').onsubmit = async (e) => {
+  e.preventDefault();
+  $('mcpFormErr').textContent = '';
+  const name = $('mcpKeyName').value.trim();
+  const hostId = $('mcpTargetDevice').value;
+  if (!name) return;
+  $('mcpSubmitBtn').disabled = true;
+  try {
+    const meta = hostId ? state.managedNodes[hostId] : null;
+    if (hostId && meta?.mcpAdmin) {
+      const checked = [...document.querySelectorAll('#mcpNodeTools input:checked')].map((i) => i.value);
+      const r = await api('/api/devices/' + encodeURIComponent(hostId) + '/mcp', {
+        method: 'PUT',
+        body: JSON.stringify({ action: 'issue', name, tools: checked }),
+      });
+      if (!r.ok || !r.data.token) {
+        $('mcpFormErr').textContent = r.data.error || '签发失败';
         return;
       }
-      const data = await res.json();
-      if (data.accessToken) localStorage.setItem('pipibot_access_token', data.accessToken);
-      state.user = data.user;
-      state.devices = data.devices || [];
-      state.managedNodes = data.managedNodes || {};
-      state.hubKeys = data.mcpKeys || [];
-
-      $('stage').classList.remove('centered');
-      $('loginCard').hidden = true;
-      $('consoleView').hidden = false;
-      $('consoleNav').hidden = false;
-      $('userChip').hidden = false;
-      $('downloadNavLink').hidden = true;
-      $('userLabel').textContent = data.user.email || data.user.displayName;
-      $('hubEndpointUrl').textContent = location.origin + '/mcp';
-
-      if (pendingUserCode && !justApproved) {
-        $('approveDeviceBtn').hidden = false;
-      } else if (justApproved && pendingUserCode) {
-        showMsg('globalMsg', '设备 ' + pendingUserCode + ' 已完成授权。', 'ok');
+      showMcpSecret(ORIGIN + '/mcp/' + hostId, r.data.token, name);
+    } else {
+      const r = await api('/api/mcp/keys', {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          targetHostId: hostId || undefined,
+          scope: state.mcpScope,
+          clientPreset: state.defaultSecretPreset || 'chatgpt',
+        }),
+      });
+      if (!r.ok || !r.data.token) {
+        $('mcpFormErr').textContent = r.data.error || '签发失败';
+        return;
       }
-
-      setTab(state.activeTab);
-      renderDevices();
-      await fetchNodeGrants();
-      renderMcpGrants();
-      updateCounters();
-
-      if (setupParam === 'add' || setupParam === 'home') {
-        openAddDeviceModal('cli');
-      }
+      showMcpSecret(r.data.endpoint || HUB_MCP_URL, r.data.token, name);
     }
+    await refreshAll();
+  } finally {
+    $('mcpSubmitBtn').disabled = false;
+  }
+};
 
-    async function fetchNodeGrants() {
-      state.nodeGrantsByHost = {};
-      const managedHosts = state.devices.filter((d) => state.managedNodes[d.hostId]?.mcpAdmin);
-      await Promise.all(managedHosts.map(async (dev) => {
-        try {
-          const res = await fetch('/api/devices/' + encodeURIComponent(dev.hostId) + '/mcp', {
-            headers: authHeaders(), cache: 'no-store',
-          });
-          if (!res.ok) return;
-          const data = await res.json();
-          state.nodeGrantsByHost[dev.hostId] = data.grants || [];
-        } catch {}
-      }));
-    }
+$('mcpDoneBtn').onclick = () => {
+  $('mcpModal').hidden = true;
+  setTab('mcp');
+};
 
-    function totalGrantCount() {
-      let nodeCount = 0;
-      for (const list of Object.values(state.nodeGrantsByHost)) nodeCount += list.length;
-      return state.hubKeys.length + nodeCount;
-    }
+// ─── Auth Flows ────────────────────────────────────────────────────
+async function initAuthProviders() {
+  const r = await api('/api/auth/providers');
+  if (!r.ok) return;
+  const stack = $('oauthStack');
+  stack.innerHTML = '';
+  const items = [
+    ['github', '使用 GitHub 登录'],
+    ['google', '使用 Google 登录'],
+    ['apple', '使用 Apple 登录'],
+  ].filter(([k]) => r.data[k]);
+  if (items.length) {
+    stack.hidden = false;
+    $('oauthDivider').hidden = false;
+    items.forEach(([provider, label]) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'oauth-btn';
+      btn.textContent = label;
+      btn.onclick = () => {
+        const u = new URL('/api/auth/oauth/' + provider + '/start', ORIGIN);
+        u.searchParams.set('redirect_to', '/devices');
+        location.href = u.toString();
+      };
+      stack.appendChild(btn);
+    });
+  }
+}
 
-    function updateCounters() {
-      const online = state.devices.filter((d) => d.isOnline).length;
-      const grants = totalGrantCount();
-      $('kpiOnline').textContent = String(online);
-      $('kpiTotal').textContent = String(state.devices.length);
-      $('kpiMcp').textContent = String(grants);
-      $('navDeviceCount').textContent = online + '/' + state.devices.length;
-      $('navMcpCount').textContent = String(grants);
-    }
+$('sendOtpBtn').onclick = async () => {
+  const email = $('emailInput').value.trim();
+  if (!email) { $('authStatus').textContent = '请输入邮箱地址'; $('authStatus').className = 'auth-status err'; return; }
+  $('sendOtpBtn').disabled = true;
+  $('authStatus').className = 'auth-status';
+  $('authStatus').textContent = '正在发送验证码…';
+  const r = await api('/api/auth/email/send-otp', { method: 'POST', body: JSON.stringify({ email }) });
+  $('sendOtpBtn').disabled = false;
+  if (!r.ok) {
+    $('authStatus').className = 'auth-status err';
+    $('authStatus').textContent = r.data.error || '发送失败';
+    return;
+  }
+  $('otpGroup').hidden = false;
+  $('authStatus').textContent = r.data.devCode ? '验证码：' + r.data.devCode : '验证码已发送至邮箱';
+  $('otpInput').focus();
+};
 
-    function renderDevices() {
-      const grid = $('deviceGrid');
-      grid.innerHTML = '';
-      $('emptyDevices').hidden = state.devices.length > 0;
-      if (!state.devices.length) return;
+$('verifyOtpBtn').onclick = async () => {
+  const email = $('emailInput').value.trim();
+  const code = $('otpInput').value.trim();
+  if (!code) return;
+  $('verifyOtpBtn').disabled = true;
+  const r = await api('/api/auth/email/verify-otp', { method: 'POST', body: JSON.stringify({ email, code }) });
+  $('verifyOtpBtn').disabled = false;
+  if (!r.ok || !r.data.accessToken) {
+    $('authStatus').className = 'auth-status err';
+    $('authStatus').textContent = r.data.error || '验证码不正确';
+    return;
+  }
+  state.token = r.data.accessToken;
+  localStorage.setItem('pipibot_access_token', state.token);
+  await refreshAll();
+};
 
-      for (const dev of state.devices) {
-        const managed = state.managedNodes[dev.hostId];
-        const directMcp = Boolean(managed?.mcpAdmin);
-        const endpoint = directMcp ? (location.origin + '/mcp/' + dev.hostId) : (location.origin + '/mcp');
-        const caps = (dev.capabilities || []).slice(0, 4);
+$('otpInput').onkeydown = (e) => { if (e.key === 'Enter') $('verifyOtpBtn').click(); };
+$('emailInput').onkeydown = (e) => { if (e.key === 'Enter') $('sendOtpBtn').click(); };
 
-        const card = document.createElement('article');
-        card.className = 'device-card';
-        card.innerHTML =
-          '<div class="device-top">' +
-            '<div class="device-glyph">' + platformSvg(dev.platform) + '</div>' +
-            '<div class="device-info">' +
-              '<div class="device-name-row">' +
-                '<span class="device-name">' + escapeHtml(dev.name) + '</span>' +
-                '<span class="status-pill ' + (dev.isOnline ? 'on' : '') + '"><span class="dot"></span>' + (dev.isOnline ? '在线' : '离线') + '</span>' +
-              '</div>' +
-              '<div class="device-sub">' + escapeHtml(dev.platform.toUpperCase()) + ' · ' + escapeHtml(dev.hostId) + '</div>' +
-            '</div>' +
-          '</div>' +
-          '<div class="cap-row">' +
-            '<span class="chip ' + (directMcp ? 'ok' : '') + '">' + (directMcp ? '节点直连 MCP' : '统一网关 MCP') + '</span>' +
-            caps.map((c) => '<span class="chip">' + escapeHtml(c) + '</span>').join('') +
-          '</div>' +
-          '<div class="device-actions">' +
-            '<div class="device-actions-left">' +
-              '<button type="button" class="btn sm primary act-mcp">签发 MCP</button>' +
-              '<button type="button" class="btn sm ghost act-copy">复制地址</button>' +
-            '</div>' +
-            '<button type="button" class="btn sm danger act-del">移除</button>' +
-          '</div>';
+$('logoutBtn').onclick = async () => {
+  await api('/api/auth/logout', { method: 'POST' });
+  state.token = '';
+  state.user = null;
+  localStorage.removeItem('pipibot_access_token');
+  showAuthView();
+};
 
-        card.querySelector('.act-mcp').onclick = () => openMcpModal(dev.hostId);
-        card.querySelector('.act-copy').onclick = () => copyText(endpoint, 'MCP 地址已复制');
-        card.querySelector('.act-del').onclick = async () => {
-          if (!confirm('移除设备「' + dev.name + '」？')) return;
-          await fetch('/api/devices/' + encodeURIComponent(dev.id), { method: 'DELETE', headers: authHeaders() });
-          toast('已移除设备');
-          await refreshMe();
-        };
-        grid.appendChild(card);
-      }
-    }
-
-    function deviceNameByHost(hostId) {
-      if (!hostId) return '全部设备';
-      const found = state.devices.find((d) => d.hostId === hostId);
-      return found ? found.name : hostId;
-    }
-
-    function renderMcpGrants() {
-      const list = $('grantsList');
-      list.innerHTML = '';
-      const rows = [];
-
-      // 1. Node-direct MCP grants (zero-trust per-device)
-      for (const [hostId, grants] of Object.entries(state.nodeGrantsByHost)) {
-        for (const g of grants) {
-          rows.push({
-            kind: 'node',
-            hostId,
-            name: g.name,
-            deviceLabel: deviceNameByHost(hostId),
-            scopeLabel: g.scope === 'custom' ? ('自选 ' + (g.tools?.length || 0) + ' 项工具') : (g.scope === 'control' ? '完整控制' : '只读查看'),
-            modeLabel: '节点直连',
-            endpoint: location.origin + '/mcp/' + hostId,
-            detail: g.tools ? g.tools.slice(0, 6).join(' · ') : '',
-          });
-        }
-      }
-
-      // 2. Account / Device-pinned Hub MCP Keys
-      for (const k of state.hubKeys) {
-        rows.push({
-          kind: 'hub',
-          id: k.id,
-          name: k.name,
-          preset: k.clientPreset,
-          deviceLabel: deviceNameByHost(k.targetHostId),
-          scopeLabel: k.scope === 'observe' ? '只读查看' : '完整控制',
-          modeLabel: k.targetHostId ? '设备专属网关' : '统一网关',
-          endpoint: location.origin + '/mcp',
-          detail: k.tokenPrefix,
-        });
-      }
-
-      $('grantsCard').hidden = rows.length === 0;
-      $('emptyMcp').hidden = rows.length > 0;
-
-      for (const item of rows) {
-        const row = document.createElement('div');
-        row.className = 'grant-row';
-        row.innerHTML =
-          '<div class="grant-main">' +
-            '<div class="grant-title">' +
-              '<span>' + escapeHtml(item.name) + '</span>' +
-              '<span class="chip">' + escapeHtml(item.deviceLabel) + '</span>' +
-              '<span class="chip ' + (item.modeLabel === '节点直连' ? 'ok' : '') + '">' + escapeHtml(item.modeLabel) + '</span>' +
-              '<span class="chip">' + escapeHtml(item.scopeLabel) + '</span>' +
-            '</div>' +
-            '<div class="grant-meta">' +
-              '<span>' + escapeHtml(item.endpoint) + '</span>' +
-              (item.detail ? '<span>' + escapeHtml(item.detail) + '</span>' : '') +
-            '</div>' +
-          '</div>' +
-          '<div class="grant-actions">' +
-            '<button type="button" class="btn sm ghost act-copy">复制地址</button>' +
-            '<button type="button" class="btn sm danger act-revoke">撤销</button>' +
-          '</div>';
-
-        row.querySelector('.act-copy').onclick = () => copyText(item.endpoint, 'MCP 地址已复制');
-        row.querySelector('.act-revoke').onclick = async () => {
-          if (!confirm('撤销「' + item.name + '」的访问权限？')) return;
-          if (item.kind === 'hub') {
-            await fetch('/api/mcp/keys/' + encodeURIComponent(item.id), { method: 'DELETE', headers: authHeaders() });
-          } else {
-            await fetch('/api/devices/' + encodeURIComponent(item.hostId) + '/mcp', {
-              method: 'PUT',
-              headers: authHeaders({ 'Content-Type': 'application/json' }),
-              body: JSON.stringify({ action: 'revoke', name: item.name }),
-            });
-          }
-          toast('已撤销 ' + item.name);
-          await refreshMe();
-        };
-        list.appendChild(row);
-      }
-    }
-
-    // Issue MCP Modal
-    function setPreset(preset) {
-      state.selectedPreset = preset;
-      for (const btn of document.querySelectorAll('#clientPresetRow .preset-pill')) {
-        btn.classList.toggle('active', btn.dataset.preset === preset);
-      }
-      const target = $('mcpTargetDevice').value;
-      const suffix = target ? '-' + target.slice(0, 6) : '';
-      if (preset !== 'custom') {
-        $('mcpKeyName').value = preset + suffix;
-      }
-    }
-    for (const btn of document.querySelectorAll('#clientPresetRow .preset-pill')) {
-      btn.onclick = () => setPreset(btn.dataset.preset);
-    }
-
-    async function loadToolsIfDirect() {
-      const hostId = $('mcpTargetDevice').value;
-      const isDirect = Boolean(hostId && state.managedNodes[hostId]?.mcpAdmin);
-      $('mcpCustomOpt').hidden = !isDirect;
-      if (!isDirect && $('mcpScopeSelect').value === 'custom') {
-        $('mcpScopeSelect').value = 'control';
-      }
-      state.nodeTools = [];
-      state.selectedTools.clear();
-      $('mcpToolPicker').hidden = true;
-      if (isDirect) {
-        try {
-          const res = await fetch('/api/devices/' + encodeURIComponent(hostId) + '/mcp', { headers: authHeaders(), cache: 'no-store' });
-          if (res.ok) {
-            const data = await res.json();
-            state.nodeTools = data.tools || [];
-          }
-        } catch {}
-      }
-      renderToolPicker();
-    }
-
-    function renderToolPicker() {
-      const show = $('mcpScopeSelect').value === 'custom' && state.nodeTools.length > 0;
-      $('mcpToolPicker').hidden = !show;
-      if (!show) return;
-      const q = $('mcpToolSearch').value.trim().toLowerCase();
-      const filtered = state.nodeTools.filter((t) => (t.name + ' ' + (t.description || '')).toLowerCase().includes(q));
-      const box = $('mcpToolList');
-      box.innerHTML = filtered.map((t) =>
-        '<label class="tool-item"><input type="checkbox" value="' + escapeHtml(t.name) + '"' + (state.selectedTools.has(t.name) ? ' checked' : '') + '>' +
-        '<span>' + escapeHtml(t.command || t.name) + '<small>' + escapeHtml(t.description || t.name) + '</small></span></label>'
-      ).join('');
-    }
-    $('mcpToolList').onchange = (e) => {
-      if (e.target.checked) state.selectedTools.add(e.target.value);
-      else state.selectedTools.delete(e.target.value);
-    };
-    $('mcpToolSearch').oninput = renderToolPicker;
-    $('mcpSelectAllBtn').onclick = () => { state.nodeTools.forEach((t) => state.selectedTools.add(t.name)); renderToolPicker(); };
-    $('mcpClearToolsBtn').onclick = () => { state.selectedTools.clear(); renderToolPicker(); };
-    $('mcpScopeSelect').onchange = renderToolPicker;
-    $('mcpTargetDevice').onchange = () => {
-      setPreset(state.selectedPreset);
-      loadToolsIfDirect();
-    };
-
-    async function openMcpModal(preselectHostId) {
-      showMsg('mcpModalMsg', '');
-      $('mcpIssueForm').hidden = false;
-      $('mcpSecretView').hidden = true;
-
-      const sel = $('mcpTargetDevice');
-      sel.innerHTML = '';
-      sel.add(new Option('全部设备（统一网关 /mcp）', ''));
-      for (const dev of state.devices) {
-        const direct = Boolean(state.managedNodes[dev.hostId]?.mcpAdmin);
-        const tag = direct ? '在线 · 节点直连' : (dev.isOnline ? '在线 · 网关路由' : '离线 · 网关锁定');
-        sel.add(new Option(dev.name + '（' + tag + '）', dev.hostId));
-      }
-      sel.value = preselectHostId || '';
-      $('mcpScopeSelect').value = 'control';
-      setPreset('chatgpt');
-      $('mcpModal').showModal();
-      await loadToolsIfDirect();
-    }
-
-    function showSecretFormat(fmt) {
-      for (const btn of document.querySelectorAll('#secretFormatTabs .format-tab')) {
-        btn.classList.toggle('active', btn.dataset.fmt === fmt);
-      }
-      $('fmtChatgpt').hidden = fmt !== 'chatgpt';
-      $('fmtJson').hidden = fmt !== 'json';
-      $('fmtCli').hidden = fmt !== 'cli';
-    }
-    for (const btn of document.querySelectorAll('#secretFormatTabs .format-tab')) {
-      btn.onclick = () => showSecretFormat(btn.dataset.fmt);
-    }
-
-    $('mcpIssueForm').onsubmit = async (e) => {
-      e.preventDefault();
-      showMsg('mcpModalMsg', '');
-      const name = $('mcpKeyName').value.trim();
-      const hostId = $('mcpTargetDevice').value;
-      const scope = $('mcpScopeSelect').value;
-      const isDirect = Boolean(hostId && state.managedNodes[hostId]?.mcpAdmin);
-
-      $('mcpSubmitBtn').disabled = true;
-      try {
-        let endpointUrl = location.origin + '/mcp';
-        let token = '';
-        let serverKey = 'pipibot';
-
-        if (isDirect) {
-          if (!crypto.subtle) throw new Error('请使用 HTTPS 打开控制台');
-          const cleanName = name.replace(/[^A-Za-z0-9_.-]/g, '-').replace(/^[^A-Za-z0-9]+/, 'c') || 'mcp-client';
-          token = 'pipi_mcp_' + btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
-            .replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '');
-          const hashBuf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-          const digest = Array.from(new Uint8Array(hashBuf), (b) => b.toString(16).padStart(2, '0')).join('');
-          const tools = scope === 'custom' ? [...state.selectedTools] : undefined;
-          if (scope === 'custom' && (!tools || !tools.length)) throw new Error('请至少选择一项工具');
-          const res = await fetch('/api/devices/' + encodeURIComponent(hostId) + '/mcp', {
-            method: 'PUT',
-            headers: authHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ action: 'create', name: cleanName, scope, digest, tools }),
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error === 'mcp_name_taken' ? '该名称已存在，请换一个名称' : (data.error || '签发失败'));
-          endpointUrl = location.origin + '/mcp/' + hostId;
-          serverKey = 'pipibot-' + hostId.slice(0, 8);
-        } else {
-          const res = await fetch('/api/mcp/keys', {
-            method: 'POST',
-            headers: authHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({
-              name,
-              clientPreset: state.selectedPreset,
-              targetHostId: hostId || undefined,
-              scope: scope === 'observe' ? 'observe' : 'control',
-            }),
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || '签发失败');
-          endpointUrl = data.endpointUrl || (location.origin + '/mcp');
-          token = data.token;
-          serverKey = hostId ? ('pipibot-' + hostId.slice(0, 8)) : 'pipibot';
-        }
-
-        state.activeSecret = { endpointUrl, token, serverKey };
-        $('secretUrlCode').textContent = endpointUrl;
-        $('secretTokenCode').textContent = token;
-        $('secretJsonArea').value = JSON.stringify({
-          mcpServers: {
-            [serverKey]: {
-              type: 'http',
-              url: endpointUrl,
-              headers: { Authorization: 'Bearer ' + token },
-            },
-          },
-        }, null, 2);
-        $('secretCliArea').value =
-          'claude mcp add --transport http ' + serverKey + ' ' + endpointUrl + ' --header "Authorization: Bearer ' + token + '"';
-
-        const defaultFmt = state.selectedPreset === 'claude-code' ? 'cli' : (state.selectedPreset === 'chatgpt' ? 'chatgpt' : 'json');
-        showSecretFormat(defaultFmt);
-        $('mcpIssueForm').hidden = true;
-        $('mcpSecretView').hidden = false;
-        await refreshMe();
-      } catch (err) {
-        showMsg('mcpModalMsg', err.message || '签发失败，请重试', 'err');
-      } finally {
-        $('mcpSubmitBtn').disabled = false;
-      }
-    };
-
-    $('copySecretUrlBtn').onclick = () => copyText($('secretUrlCode').textContent, '服务器 URL 已复制');
-    $('copySecretTokenBtn').onclick = () => copyText($('secretTokenCode').textContent, 'Bearer Token 已复制');
-    $('copySecretJsonBtn').onclick = () => copyText($('secretJsonArea').value, 'JSON 配置已复制');
-    $('copySecretCliBtn').onclick = () => copyText($('secretCliArea').value, 'CLI 命令已复制');
-    $('mcpCloseBtn').onclick = $('mcpCancelBtn').onclick = $('mcpSecretDoneBtn').onclick = () => {
-      $('secretTokenCode').textContent = '';
-      $('secretJsonArea').value = '';
-      $('secretCliArea').value = '';
-      $('mcpModal').close();
-    };
-
-    // Add Device Modal
-    function setAddTab(tab) {
-      for (const b of document.querySelectorAll('#addDeviceTabs .format-tab')) {
-        b.classList.toggle('active', b.dataset.addtab === tab);
-      }
-      $('addTabMac').hidden = tab !== 'mac';
-      $('addTabCli').hidden = tab !== 'cli';
-    }
-    for (const b of document.querySelectorAll('#addDeviceTabs .format-tab')) {
-      b.onclick = () => setAddTab(b.dataset.addtab);
-    }
-
-    function updateCliCommand() {
-      const p = $('installPlatform').value;
-      if (p === 'windows') {
-        const code = [
-          "const fs=require('fs'),dir=require('os').homedir()+'/.pipibot/bin',file=dir+'/pipibot.ts'",
-          "const origin='" + location.origin + "'",
-          "const m=await (await fetch(origin+'/cli/version.json')).json()",
-          "const data=Buffer.from(await (await fetch(origin+'/cli/pipibot.ts')).arrayBuffer())",
-          "if(require('crypto').createHash('sha256').update(data).digest('hex')!==m.artifacts.node.sha256) throw Error('Checksum mismatch')",
-          "fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file,data)",
-          "require('child_process').execFileSync(process.execPath,['--experimental-strip-types',file,'up','-d'],{stdio:'inherit',env:{...process.env,PIPIBOT_RELAY_ORIGIN:origin}})"
-        ];
-        $('cliInstallCmd').value = 'node -e "(async()=>{' + code.join(';') + '})()"';
-      } else if (p === 'edge') {
-        $('cliInstallCmd').value = 'wget -qO- ' + location.origin + '/install.sh | sh && export PATH="$HOME/.local/bin:$PATH" && pipibot login && pipibot up -d';
-      } else {
-        $('cliInstallCmd').value = 'curl -fsSL ' + location.origin + '/install.sh | sh && export PATH="$HOME/.local/bin:$PATH" && pipibot login && pipibot up -d';
-      }
-    }
-    $('installPlatform').onchange = updateCliCommand;
-    $('copyCliCmdBtn').onclick = () => copyText($('cliInstallCmd').value, '安装命令已复制');
-
-    function openAddDeviceModal(tab) {
-      setAddTab(tab || 'mac');
-      updateCliCommand();
-      $('addDeviceModal').showModal();
-    }
-    $('openAddDeviceBtn').onclick = () => openAddDeviceModal('mac');
-    $('emptyAddDeviceBtn').onclick = () => openAddDeviceModal('mac');
-    $('addDeviceCloseBtn').onclick = () => $('addDeviceModal').close();
-
-    // Wire remaining console buttons
-    $('refreshBtn').onclick = () => { refreshMe(); toast('状态已刷新'); };
-    $('openIssueMcpBtn').onclick = () => openMcpModal('');
-    $('emptyIssueMcpBtn').onclick = () => openMcpModal('');
-    $('issueHubKeyBtn').onclick = () => openMcpModal('');
-    $('copyHubUrlBtn').onclick = () => copyText($('hubEndpointUrl').textContent, '统一网关地址已复制');
-    $('logoutBtn').onclick = async () => {
-      await fetch('/api/auth/logout', { method: 'POST', headers: authHeaders() });
-      localStorage.removeItem('pipibot_access_token');
-      await refreshMe();
-    };
-
-    loadProviders();
-    refreshMe();
-  </script>
+// ─── Boot ──────────────────────────────────────────────────────────
+initLabPresets();
+if (location.pathname === '/mcp-hub' || location.hash === '#mcp') state.activeTab = 'mcp';
+initAuthProviders();
+refreshAll();
+</script>
 </body>
 </html>`;
 }

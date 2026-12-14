@@ -20,10 +20,11 @@ import type { AddressInfo } from 'node:net';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { PipiAuthService, type AuthServiceOptions, type DevicePlatformKind, type ManagedHandoffHarness, type ManagedHandoffRecord, type ManagedNodePolicy, type OAuthProviderKind } from './auth.ts';
+import { PipiAuthService, type AuthServiceOptions, type DevicePlatformKind, type ManagedHandoffHarness, type ManagedHandoffRecord, type ManagedNodePolicy, type OAuthProviderKind, type PipiDeviceRecord } from './auth.ts';
 import { PIPIBOT_EDGE_CLI_VERSION, renderAdaptiveInstallScript, renderPosixEdgeAgent, renderPythonLiteAgent } from './edge-bundle.ts';
 import { renderBrandDownloadHTML, renderBrandFeaturesHTML, renderBrandLandingHTML } from './landing-page.ts';
 import { renderLoginAndDevicesHTML } from './login-page.ts';
+import { renderOAuthConsentHTML } from './oauth-consent-page.ts';
 import { renderUniversalIconSVG, renderUniversalManifest, renderUniversalPWAHTML } from './pwa-bundle.ts';
 import { acceptWebSocketUpgrade, extractClientIp, type MinimalWebSocket } from './ws-minimal.ts';
 
@@ -104,9 +105,169 @@ const OBSERVE_MCP_TOOLS: Record<string, true> = {
   read_file: true,
   read_lines: true,
   search_text: true,
+  search_files: true,
   list_directory: true,
   git_status: true,
   git_diff: true,
+  get_clipboard: true,
+  search_tools: true,
+};
+
+interface DirectMcpToolDef {
+  name: string;
+  description: string;
+  observe?: boolean;
+  properties: Record<string, unknown>;
+  required?: string[];
+}
+
+const DIRECT_MCP_TOOLS: DirectMcpToolDef[] = [
+  {
+    name: 'node_info',
+    observe: true,
+    description: 'Inspect target device identity, OS, workspace path, capabilities, and available tools.',
+    properties: { device: { type: 'string', description: 'Optional hostId, device name, or "auto"' } },
+  },
+  {
+    name: 'system_info',
+    observe: true,
+    description: 'Inspect CPU cores, memory, uptime, OS version, and workspace Git branch on the target device.',
+    properties: { device: { type: 'string', description: 'Optional hostId, device name, or "auto"' } },
+  },
+  {
+    name: 'list_directory',
+    observe: true,
+    description: 'List directory entries on the target device (defaults to workspace; supports ~/ paths).',
+    properties: {
+      path: { type: 'string', description: 'Directory path (optional)' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+  },
+  {
+    name: 'read_file',
+    observe: true,
+    description: 'Read a UTF-8 text file on the target device (up to 64 KiB).',
+    properties: {
+      path: { type: 'string', description: 'File path (absolute, ~/..., or relative to workspace)' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['path'],
+  },
+  {
+    name: 'search_files',
+    observe: true,
+    description: 'Search filenames or file contents under a directory on the target device.',
+    properties: {
+      query: { type: 'string', description: 'Filename substring or literal text' },
+      path: { type: 'string', description: 'Root directory (optional)' },
+      mode: { type: 'string', enum: ['name', 'content'], description: 'Search mode (default name)' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['query'],
+  },
+  {
+    name: 'git_status',
+    observe: true,
+    description: 'Inspect Git branch and modified files on the target device.',
+    properties: {
+      cwd: { type: 'string', description: 'Optional repository directory' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+  },
+  {
+    name: 'git_diff',
+    observe: true,
+    description: 'Inspect unstaged Git diff on the target device.',
+    properties: {
+      cwd: { type: 'string', description: 'Optional repository directory' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+  },
+  {
+    name: 'get_clipboard',
+    observe: true,
+    description: 'Read plain-text clipboard contents from the target Mac.',
+    properties: { device: { type: 'string', description: 'Optional hostId, device name, or "auto"' } },
+  },
+  {
+    name: 'run_shell',
+    description: 'Execute a shell command on the target device and return stdout, stderr, and exitCode.',
+    properties: {
+      command: { type: 'string', description: 'Shell command to execute' },
+      cwd: { type: 'string', description: 'Optional working directory' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['command'],
+  },
+  {
+    name: 'write_file',
+    description: 'Create or overwrite a UTF-8 file on the target device.',
+    properties: {
+      path: { type: 'string', description: 'Destination file path' },
+      content: { type: 'string', description: 'UTF-8 content to write' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['path', 'content'],
+  },
+  {
+    name: 'replace_text',
+    description: 'Replace one exact unique text match in a UTF-8 file on the target device.',
+    properties: {
+      path: { type: 'string', description: 'File path' },
+      before: { type: 'string', description: 'Exact existing text' },
+      after: { type: 'string', description: 'Replacement text' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['path', 'before', 'after'],
+  },
+  {
+    name: 'create_directory',
+    description: 'Create a directory and missing parent folders on the target device.',
+    properties: {
+      path: { type: 'string', description: 'Directory path' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['path'],
+  },
+  {
+    name: 'set_clipboard',
+    description: 'Copy plain text into the target Mac clipboard.',
+    properties: {
+      text: { type: 'string', description: 'Text to copy' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['text'],
+  },
+  {
+    name: 'open_app',
+    description: 'Open an application, URL, or file path on the target Mac.',
+    properties: {
+      target: { type: 'string', description: 'App name (e.g. Safari, Finder), URL, or file path' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['target'],
+  },
+  {
+    name: 'send_notification',
+    description: 'Display a native desktop notification on the target Mac.',
+    properties: {
+      title: { type: 'string', description: 'Notification title' },
+      message: { type: 'string', description: 'Notification body' },
+      device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+    },
+    required: ['message'],
+  },
+];
+
+const DIRECT_MCP_TOOL_MAP: Record<string, DirectMcpToolDef> = Object.fromEntries(
+  DIRECT_MCP_TOOLS.map((t) => [t.name, t]),
+);
+
+const MCP_CORS_HEADERS: Record<string, string> = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Authorization, Content-Type, Accept, MCP-Protocol-Version, Mcp-Session-Id, Mcp-Method, Mcp-Name',
+  'Access-Control-Expose-Headers': 'WWW-Authenticate, Mcp-Session-Id, MCP-Protocol-Version',
 };
 
 interface ConnMeta {
@@ -380,22 +541,61 @@ export class PipiE2EERelayServer {
     return `${proto}://${host}`;
   }
 
+  private applyMcpCors(res: ServerResponse): void {
+    for (const [k, v] of Object.entries(MCP_CORS_HEADERS)) res.setHeader(k, v);
+  }
+
+  private resolveOnlineMcpHost(
+    devices: Array<PipiDeviceRecord & { isOnline: boolean }>,
+    requested: string,
+  ): {
+    target?: PipiDeviceRecord & { isOnline: boolean };
+    meta?: ConnMeta;
+    onlineHosts: Array<PipiDeviceRecord & { isOnline: boolean }>;
+  } {
+    const onlineHosts = devices.filter((d) => {
+      const sock = this.rooms.get(d.hostId)?.hostSocket;
+      const meta = sock && this.conns.get(sock.id);
+      return Boolean(meta?.managedNode && meta.role === 'host' && meta.ws.readyState === 'open');
+    });
+    const q = requested.trim().toLowerCase();
+    const target = !q || q === 'auto'
+      ? onlineHosts[0]
+      : onlineHosts.find((d) => d.hostId.toLowerCase() === q || d.name.toLowerCase() === q);
+    if (!target) return { onlineHosts };
+    const sock = this.rooms.get(target.hostId)?.hostSocket;
+    const meta = sock ? this.conns.get(sock.id) : undefined;
+    return { target, meta, onlineHosts };
+  }
+
   /**
-   * Account-level aggregated MCP gateway (`POST /mcp`).
-   * Lets any MCP client connect once with an account Bearer token to inspect all devices
-   * (`list_devices`) and invoke tools on any online device (`call_device_tool`).
+   * Account-level aggregated MCP gateway (`POST /mcp`) with standard OAuth 2.1 discovery
+   * (RFC 9728 `WWW-Authenticate` challenge for Gemini, ChatGPT, Claude Connectors) and
+   * direct 1-hop node tools plus `list_devices` / `list_device_tools` / `call_device_tool`.
    */
   private async handleAccountMcp(req: IncomingMessage, res: ServerResponse): Promise<void> {
     res.setHeader('Cache-Control', 'no-store');
-    if (req.headers.origin && req.headers.origin !== this.resolveRequestOrigin(req)) {
-      return this.sendJson(res, 403, { error: 'invalid_origin' });
+    this.applyMcpCors(res);
+    const origin = this.resolveRequestOrigin(req);
+    const wwwAuth = `Bearer realm="PiPiBot MCP", resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp", scope="mcp:control"`;
+
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, MCP_CORS_HEADERS).end();
+      return;
     }
-    if (req.method !== 'POST') return this.sendJson(res, 405, { error: 'post_required' }, { Allow: 'POST' });
+    if (req.method === 'DELETE') {
+      res.writeHead(204, MCP_CORS_HEADERS).end();
+      return;
+    }
+
     const rawBearer = this.extractSessionToken(req);
     const hubAuth = this.auth.authenticateMcpKey(rawBearer);
     const user = hubAuth?.user ?? this.auth.authenticateToken(rawBearer);
     if (!user) {
-      return this.sendJson(res, 401, { error: 'invalid_token' }, { 'WWW-Authenticate': 'Bearer' });
+      return this.sendJson(res, 401, { error: 'invalid_token' }, { ...MCP_CORS_HEADERS, 'WWW-Authenticate': wwwAuth });
+    }
+    if (req.method !== 'POST') {
+      return this.sendJson(res, 405, { error: 'post_required' }, { ...MCP_CORS_HEADERS, Allow: 'POST, OPTIONS, DELETE' });
     }
     const pinnedHostId = hubAuth?.key.targetHostId;
     const readOnlyKey = hubAuth?.key.scope === 'observe';
@@ -424,11 +624,22 @@ export class PipiE2EERelayServer {
         result: {
           protocolVersion,
           capabilities: { tools: {} },
-          serverInfo: { name: 'pipibot-relay-hub', version: '1.0.0' },
+          serverInfo: { name: 'pipibot-relay-hub', version: '1.1.0' },
         },
       });
     }
     if (method === 'tools/list') {
+      const directList = DIRECT_MCP_TOOLS
+        .filter((t) => !readOnlyKey || t.observe)
+        .map((t) => ({
+          name: t.name,
+          description: t.description,
+          inputSchema: {
+            type: 'object',
+            properties: t.properties,
+            ...(t.required?.length ? { required: t.required } : {}),
+          },
+        }));
       return this.sendJson(res, 200, {
         jsonrpc: '2.0',
         id,
@@ -436,23 +647,34 @@ export class PipiE2EERelayServer {
           tools: [
             {
               name: 'list_devices',
-              description: 'List all devices under your PiPiBot account with online status, platform, and capabilities.',
+              description: 'List all devices under your PiPiBot account with online status, platform, workspace, and capabilities.',
               inputSchema: { type: 'object', properties: {} },
             },
             {
+              name: 'list_device_tools',
+              description: 'Query the live MCP tools exposed by a specific online device (or "auto").',
+              inputSchema: {
+                type: 'object',
+                properties: {
+                  device: { type: 'string', description: 'Optional hostId, device name, or "auto"' },
+                },
+              },
+            },
+            {
               name: 'call_device_tool',
-              description: 'Invoke an MCP tool on a specific online device by hostId, device name, or "auto" (first online host).',
+              description: 'Invoke any MCP tool on an online device by hostId, device name, or "auto".',
               inputSchema: {
                 type: 'object',
                 properties: {
                   device: { type: 'string', description: 'Target device hostId, name, or "auto"' },
-                  tool: { type: 'string', description: 'MCP tool name on the target device (e.g. node_info, run_shell, read_file)' },
+                  tool: { type: 'string', description: 'MCP tool name on the target device' },
                   arguments: { type: 'object', description: 'Optional tool arguments object' },
                   token: { type: 'string', description: 'Optional device MCP grant token (pipi_mcp_...)' },
                 },
-                required: ['device', 'tool'],
+                required: ['tool'],
               },
             },
+            ...directList,
           ],
         },
       });
@@ -462,83 +684,354 @@ export class PipiE2EERelayServer {
     }
     const allDevices = this.deviceDirectory(user.id);
     const devices = pinnedHostId ? allDevices.filter((d) => d.hostId === pinnedHostId) : allDevices;
-    if (params?.name === 'list_devices') {
-      const summary = devices.map((d) => ({
-        hostId: d.hostId,
-        name: d.name,
-        platform: d.platform,
-        isOnline: d.isOnline,
-        capabilities: d.capabilities,
-      }));
+    const callName = String(params?.name ?? '').trim();
+    const rawArgs = (params?.arguments ?? {}) as Record<string, unknown>;
+
+    if (callName === 'list_devices') {
+      const summary = devices.map((d) => {
+        const sock = this.rooms.get(d.hostId)?.hostSocket;
+        const meta = sock && this.conns.get(sock.id);
+        return {
+          hostId: d.hostId,
+          name: d.name,
+          platform: d.platform,
+          isOnline: d.isOnline,
+          mcpReady: Boolean(meta?.managedNode && meta.ws.readyState === 'open'),
+          workspacePath: d.workspacePath ?? null,
+          capabilities: d.capabilities,
+          tools: d.runtime?.tools ?? [],
+        };
+      });
       return this.sendJson(res, 200, {
         jsonrpc: '2.0',
         id,
         result: { content: [{ type: 'text', text: JSON.stringify({ devices: summary, pinnedHostId: pinnedHostId ?? null }) }] },
       });
     }
-    if (params?.name === 'call_device_tool') {
-      const args = (params.arguments ?? {}) as { device?: string; tool?: string; arguments?: Record<string, unknown>; token?: string };
-      const query = String(args.device ?? pinnedHostId ?? '').trim();
-      const toolName = String(args.tool ?? '').trim();
-      if (!query || !toolName) {
-        return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32602, message: 'device and tool are required' } });
-      }
-      if (readOnlyKey && !OBSERVE_MCP_TOOLS[toolName]) {
-        return this.sendJson(res, 200, {
-          jsonrpc: '2.0',
-          id,
-          result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'tool_forbidden_by_readonly_key', tool: toolName }) }] },
-        });
-      }
-      const onlineHosts = devices.filter((d) => {
-        const sock = this.rooms.get(d.hostId)?.hostSocket;
-        const meta = sock && this.conns.get(sock.id);
-        return Boolean(meta?.managedNode && meta.role === 'host' && meta.ws.readyState === 'open');
-      });
-      const target = query.toLowerCase() === 'auto'
-        ? onlineHosts[0]
-        : onlineHosts.find((d) => d.hostId === query || d.name.toLowerCase() === query.toLowerCase());
-      if (!target) {
+
+    if (callName === 'list_device_tools') {
+      const query = String(rawArgs.device ?? pinnedHostId ?? 'auto');
+      const { meta, onlineHosts } = this.resolveOnlineMcpHost(devices, query);
+      if (!meta) {
         return this.sendJson(res, 200, {
           jsonrpc: '2.0',
           id,
           result: {
             isError: true,
-            content: [{
-              type: 'text',
-              text: JSON.stringify({
-                error: 'device_offline_or_not_found',
-                requested: query,
-                onlineDevices: onlineHosts.map((d) => ({ hostId: d.hostId, name: d.name, platform: d.platform })),
-              }),
-            }],
+            content: [{ type: 'text', text: JSON.stringify({ error: 'device_offline_or_not_found', requested: query, onlineDevices: onlineHosts.map((d) => ({ hostId: d.hostId, name: d.name, platform: d.platform })) }) }],
           },
         });
       }
-      const sock = this.rooms.get(target.hostId)!.hostSocket!;
-      const meta = this.conns.get(sock.id)!;
-      const grantToken = typeof args.token === 'string' ? args.token : '';
-      this.forwardMcp(meta, res, {
-        type: 'mcp_request',
-        token: grantToken,
-        method: 'tools/call',
-        params: { name: toolName, arguments: args.arguments ?? {} },
-        modern: false,
-      }, (status, body) => {
+      this.forwardMcp(meta, res, { type: 'mcp_request', token: '', method: 'tools/list', params: {}, modern: false }, (status, body) => {
         if (status !== 200) {
-          return this.sendJson(res, 200, {
-            jsonrpc: '2.0',
-            id,
-            result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ status, body }) }] },
-          });
+          return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ status, body }) }] } });
         }
         const { result, error } = body as { result?: object; error?: object };
         if (error) return this.sendJson(res, 200, { jsonrpc: '2.0', id, error });
-        return this.sendJson(res, 200, { jsonrpc: '2.0', id, result });
+        return this.sendJson(res, 200, { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result) }] } });
       });
       return;
     }
-    return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32602, message: 'Unknown tool' } });
+
+    let toolName = '';
+    let toolArgs: Record<string, unknown> = {};
+    let deviceQuery = '';
+    let grantToken = '';
+
+    if (callName === 'call_device_tool') {
+      deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
+      toolName = String(rawArgs.tool ?? '').trim();
+      toolArgs = (rawArgs.arguments && typeof rawArgs.arguments === 'object' ? rawArgs.arguments : {}) as Record<string, unknown>;
+      grantToken = typeof rawArgs.token === 'string' ? rawArgs.token : '';
+    } else if (DIRECT_MCP_TOOL_MAP[callName]) {
+      toolName = callName;
+      deviceQuery = String(rawArgs.device ?? pinnedHostId ?? 'auto').trim();
+      const { device: _omit, ...rest } = rawArgs;
+      toolArgs = rest;
+    } else {
+      return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32602, message: `Unknown tool: ${callName}` } });
+    }
+
+    if (!toolName) {
+      return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32602, message: 'tool is required' } });
+    }
+    if (readOnlyKey && !OBSERVE_MCP_TOOLS[toolName]) {
+      return this.sendJson(res, 200, {
+        jsonrpc: '2.0',
+        id,
+        result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'tool_forbidden_by_readonly_key', tool: toolName }) }] },
+      });
+    }
+    const { meta, onlineHosts } = this.resolveOnlineMcpHost(devices, deviceQuery);
+    if (!meta) {
+      return this.sendJson(res, 200, {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          isError: true,
+          content: [{
+            type: 'text',
+            text: JSON.stringify({
+              error: 'device_offline_or_not_found',
+              requested: deviceQuery,
+              onlineDevices: onlineHosts.map((d) => ({ hostId: d.hostId, name: d.name, platform: d.platform })),
+            }),
+          }],
+        },
+      });
+    }
+    this.forwardMcp(meta, res, {
+      type: 'mcp_request',
+      token: grantToken,
+      method: 'tools/call',
+      params: { name: toolName, arguments: toolArgs },
+      modern: false,
+    }, (status, body) => {
+      if (status !== 200) {
+        return this.sendJson(res, 200, {
+          jsonrpc: '2.0',
+          id,
+          result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ status, body }) }] },
+        });
+      }
+      const { result, error } = body as { result?: object; error?: object };
+      if (error) return this.sendJson(res, 200, { jsonrpc: '2.0', id, error });
+      return this.sendJson(res, 200, { jsonrpc: '2.0', id, result });
+    });
+  }
+
+  private async handleOAuthRoutes(req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> {
+    const path = url.pathname;
+    const method = (req.method ?? 'GET').toUpperCase();
+    const origin = this.resolveRequestOrigin(req);
+
+    if (
+      path.startsWith('/.well-known/oauth-') ||
+      path === '/.well-known/openid-configuration' ||
+      path.startsWith('/oauth/')
+    ) {
+      this.applyMcpCors(res);
+      if (method === 'OPTIONS') {
+        res.writeHead(204, MCP_CORS_HEADERS).end();
+        return true;
+      }
+    }
+
+    // RFC 9728 Protected Resource Metadata
+    if (
+      method === 'GET' &&
+      (path === '/.well-known/oauth-protected-resource' ||
+        path === '/.well-known/oauth-protected-resource/mcp' ||
+        /^\/\.well-known\/oauth-protected-resource\/mcp\/[a-zA-Z0-9_-]{8,64}$/.test(path))
+    ) {
+      const suffix = path === '/.well-known/oauth-protected-resource'
+        ? '/mcp'
+        : path.slice('/.well-known/oauth-protected-resource'.length);
+      this.sendJson(res, 200, {
+        resource: `${origin}${suffix}`,
+        authorization_servers: [origin],
+        bearer_methods_supported: ['header'],
+        scopes_supported: ['mcp:control', 'mcp:read'],
+      }, MCP_CORS_HEADERS);
+      return true;
+    }
+
+    // RFC 8414 Authorization Server Metadata (+ OpenID fallback)
+    if (method === 'GET' && (path === '/.well-known/oauth-authorization-server' || path === '/.well-known/openid-configuration')) {
+      this.sendJson(res, 200, {
+        issuer: origin,
+        authorization_endpoint: `${origin}/oauth/authorize`,
+        token_endpoint: `${origin}/oauth/token`,
+        registration_endpoint: `${origin}/oauth/register`,
+        revocation_endpoint: `${origin}/oauth/revoke`,
+        response_types_supported: ['code'],
+        grant_types_supported: ['authorization_code', 'refresh_token'],
+        token_endpoint_auth_methods_supported: ['none', 'client_secret_post', 'client_secret_basic'],
+        code_challenge_methods_supported: ['S256'],
+        scopes_supported: ['mcp:control', 'mcp:read'],
+      }, MCP_CORS_HEADERS);
+      return true;
+    }
+
+    // RFC 7591 Dynamic Client Registration
+    if (path === '/oauth/register' && method === 'POST') {
+      const body = await this.readJsonBody(req);
+      const reg = this.auth.registerOAuthClient({
+        clientName: typeof body.client_name === 'string' ? body.client_name : undefined,
+        redirectUris: body.redirect_uris,
+        tokenEndpointAuthMethod: typeof body.token_endpoint_auth_method === 'string' ? body.token_endpoint_auth_method : undefined,
+        scope: typeof body.scope === 'string' ? body.scope : undefined,
+      });
+      if (!reg.ok) {
+        this.sendJson(res, 400, { error: reg.error, error_description: reg.description }, MCP_CORS_HEADERS);
+        return true;
+      }
+      this.sendJson(res, 201, {
+        client_id: reg.client.clientId,
+        ...(reg.clientSecret ? { client_secret: reg.clientSecret, client_secret_expires_at: 0 } : {}),
+        client_id_issued_at: Math.floor(Date.now() / 1000),
+        client_name: reg.client.clientName,
+        redirect_uris: reg.client.redirectUris,
+        grant_types: ['authorization_code', 'refresh_token'],
+        response_types: ['code'],
+        token_endpoint_auth_method: reg.client.tokenEndpointAuthMethod,
+        scope: reg.client.scope,
+      }, MCP_CORS_HEADERS);
+      return true;
+    }
+
+    // OAuth 2.1 Consent Page
+    if (path === '/oauth/authorize' && method === 'GET') {
+      const clientId = url.searchParams.get('client_id') ?? '';
+      const redirectUri = url.searchParams.get('redirect_uri') ?? '';
+      const responseType = url.searchParams.get('response_type') ?? 'code';
+      if (responseType !== 'code') {
+        this.sendJson(res, 400, { error: 'unsupported_response_type', error_description: 'Only response_type=code is supported' });
+        return true;
+      }
+      const client = this.auth.getOAuthClient(clientId);
+      if (!client || !client.redirectUris.includes(redirectUri)) {
+        this.sendJson(res, 400, { error: 'invalid_client', error_description: 'Unknown client_id or unregistered redirect_uri' });
+        return true;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(renderOAuthConsentHTML({
+        clientId: client.clientId,
+        clientName: client.clientName,
+        redirectUri,
+        state: url.searchParams.get('state') ?? '',
+        scope: url.searchParams.get('scope') ?? 'mcp:control',
+        codeChallenge: url.searchParams.get('code_challenge') ?? '',
+        codeChallengeMethod: url.searchParams.get('code_challenge_method') ?? 'S256',
+        resource: url.searchParams.get('resource') ?? '',
+      }));
+      return true;
+    }
+
+    if (path === '/oauth/authorize' && method === 'POST') {
+      const user = this.auth.authenticateToken(this.extractSessionToken(req));
+      if (!user) {
+        this.sendJson(res, 401, { error: 'unauthenticated', error_description: '请先登录 PiPiBot 账号' });
+        return true;
+      }
+      const body = await this.readJsonBody(req);
+      const redirectUri = String(body.redirect_uri ?? '');
+      const state = String(body.state ?? '');
+      const issued = this.auth.createOAuthAuthorizationCode({
+        userId: user.id,
+        clientId: String(body.client_id ?? ''),
+        redirectUri,
+        codeChallenge: typeof body.code_challenge === 'string' ? body.code_challenge : undefined,
+        codeChallengeMethod: typeof body.code_challenge_method === 'string' ? body.code_challenge_method : undefined,
+        scope: typeof body.scope === 'string' ? body.scope : undefined,
+        targetHostId: typeof body.target_host_id === 'string' ? body.target_host_id : undefined,
+        resource: typeof body.resource === 'string' ? body.resource : undefined,
+      });
+      if (!issued.ok) {
+        this.sendJson(res, 400, { error: issued.error, error_description: issued.description });
+        return true;
+      }
+      const dest = new URL(redirectUri);
+      dest.searchParams.set('code', issued.code);
+      if (state) dest.searchParams.set('state', state);
+      this.sendJson(res, 200, { ok: true, redirectUrl: dest.toString() });
+      return true;
+    }
+
+    // OAuth 2.1 Token Exchange (form-urlencoded or JSON + Basic auth)
+    if (path === '/oauth/token' && method === 'POST') {
+      const raw = await this.readBodyText(req);
+      const ct = String(req.headers['content-type'] ?? '').toLowerCase();
+      let fields: Record<string, string> = {};
+      if (ct.includes('application/json')) {
+        try {
+          const obj = JSON.parse(raw) as Record<string, unknown>;
+          for (const [k, v] of Object.entries(obj)) fields[k] = String(v ?? '');
+        } catch {
+          this.sendJson(res, 400, { error: 'invalid_request', error_description: 'Malformed JSON body' }, MCP_CORS_HEADERS);
+          return true;
+        }
+      } else {
+        const sp = new URLSearchParams(raw);
+        sp.forEach((v, k) => { fields[k] = v; });
+      }
+      let clientId = fields.client_id ?? '';
+      let clientSecret = fields.client_secret;
+      const basicMatch = /^Basic\s+([A-Za-z0-9+/=]+)$/i.exec(req.headers.authorization ?? '');
+      if (basicMatch) {
+        const decoded = Buffer.from(basicMatch[1]!, 'base64').toString('utf8');
+        const idx = decoded.indexOf(':');
+        if (idx >= 0) {
+          clientId = clientId || decodeURIComponent(decoded.slice(0, idx));
+          clientSecret = clientSecret || decodeURIComponent(decoded.slice(idx + 1));
+        }
+      }
+      const grantType = fields.grant_type ?? '';
+      if (grantType === 'authorization_code') {
+        const resExchange = this.auth.exchangeOAuthCode({
+          code: fields.code ?? '',
+          clientId,
+          clientSecret,
+          redirectUri: fields.redirect_uri,
+          codeVerifier: fields.code_verifier,
+        });
+        if (!resExchange.ok) {
+          this.sendJson(res, 400, { error: resExchange.error, error_description: resExchange.description }, MCP_CORS_HEADERS);
+          return true;
+        }
+        this.sendJson(res, 200, {
+          access_token: resExchange.accessToken,
+          token_type: 'Bearer',
+          expires_in: resExchange.expiresIn,
+          refresh_token: resExchange.refreshToken,
+          scope: resExchange.scope,
+        }, { ...MCP_CORS_HEADERS, 'Cache-Control': 'no-store', Pragma: 'no-cache' });
+        return true;
+      }
+      if (grantType === 'refresh_token') {
+        const resRefresh = this.auth.refreshOAuthToken({
+          refreshToken: fields.refresh_token ?? '',
+          clientId: clientId || undefined,
+          clientSecret,
+        });
+        if (!resRefresh.ok) {
+          this.sendJson(res, 400, { error: resRefresh.error, error_description: resRefresh.description }, MCP_CORS_HEADERS);
+          return true;
+        }
+        this.sendJson(res, 200, {
+          access_token: resRefresh.accessToken,
+          token_type: 'Bearer',
+          expires_in: resRefresh.expiresIn,
+          refresh_token: resRefresh.refreshToken,
+          scope: resRefresh.scope,
+        }, { ...MCP_CORS_HEADERS, 'Cache-Control': 'no-store', Pragma: 'no-cache' });
+        return true;
+      }
+      this.sendJson(res, 400, { error: 'unsupported_grant_type', error_description: `Unsupported grant_type: ${grantType}` }, MCP_CORS_HEADERS);
+      return true;
+    }
+
+    // RFC 7009 Token Revocation
+    if (path === '/oauth/revoke' && method === 'POST') {
+      const raw = await this.readBodyText(req);
+      const ct = String(req.headers['content-type'] ?? '').toLowerCase();
+      let tok = '';
+      if (ct.includes('application/json')) {
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && 'token' in parsed && typeof parsed.token === 'string') {
+            tok = parsed.token;
+          }
+        } catch {}
+      } else {
+        tok = new URLSearchParams(raw).get('token') ?? '';
+      }
+      if (tok) this.auth.revokeOAuthToken(tok);
+      this.sendJson(res, 200, { ok: true }, MCP_CORS_HEADERS);
+      return true;
+    }
+
+    return false;
   }
 
   private async handleNodeMcp(req: IncomingMessage, res: ServerResponse, hostId: string): Promise<void> {
@@ -639,11 +1132,50 @@ export class PipiE2EERelayServer {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
 
+    if (await this.handleOAuthRoutes(req, res, url)) return;
+
     if (path === '/mcp') return this.handleAccountMcp(req, res);
     const nodeMcp = /^\/mcp\/([a-zA-Z0-9_-]{8,64})$/.exec(path);
     if (nodeMcp) return this.handleNodeMcp(req, res, nodeMcp[1]!);
     const mcpAdmin = /^\/api\/devices\/([a-zA-Z0-9_-]{8,64})\/mcp$/.exec(path);
     if (mcpAdmin && (method === 'GET' || method === 'PUT')) return this.handleMcpAdmin(req, res, mcpAdmin[1]!);
+
+    // Live interactive MCP test bench for authenticated Web Console users
+    if (path === '/api/mcp/test' && method === 'POST') {
+      res.setHeader('Cache-Control', 'no-store');
+      const user = this.auth.authenticateToken(this.extractSessionToken(req));
+      if (!user) return this.sendJson(res, 401, { ok: false, error: 'unauthenticated' });
+      const body = await this.readJsonBody(req);
+      const hostId = String(body.hostId ?? 'auto').trim();
+      const toolName = String(body.tool ?? 'node_info').trim();
+      const toolArgs = (body.arguments && typeof body.arguments === 'object' ? body.arguments : {}) as Record<string, unknown>;
+      const devices = this.deviceDirectory(user.id);
+      const { target, meta, onlineHosts } = this.resolveOnlineMcpHost(devices, hostId);
+      if (!meta || !target) {
+        return this.sendJson(res, 503, {
+          ok: false,
+          error: 'device_offline_or_not_mcp_ready',
+          onlineDevices: onlineHosts.map((d) => ({ hostId: d.hostId, name: d.name })),
+        });
+      }
+      const started = Date.now();
+      this.forwardMcp(meta, res, {
+        type: 'mcp_request',
+        token: '',
+        method: 'tools/call',
+        params: { name: toolName, arguments: toolArgs },
+        modern: false,
+      }, (status, reply) => {
+        this.sendJson(res, status === 200 ? 200 : status, {
+          ok: status === 200,
+          device: { hostId: target.hostId, name: target.name },
+          tool: toolName,
+          durationMs: Date.now() - started,
+          reply,
+        });
+      });
+      return;
+    }
 
     if (path === '/api/mcp/keys' && (method === 'GET' || method === 'POST')) {
       res.setHeader('Cache-Control', 'no-store');

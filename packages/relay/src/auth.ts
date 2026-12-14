@@ -118,6 +118,42 @@ export interface PipiMcpKeyRecord {
 
 export type PipiPublicMcpKey = Omit<PipiMcpKeyRecord, 'tokenHash'>;
 
+export interface PipiOAuthClientRecord {
+  clientId: string;
+  clientSecretHash?: string;
+  clientName: string;
+  redirectUris: string[];
+  tokenEndpointAuthMethod: 'none' | 'client_secret_post' | 'client_secret_basic';
+  scope: string;
+  createdAt: string;
+}
+
+export interface PipiOAuthRefreshRecord {
+  tokenHash: string;
+  keyId: string;
+  userId: string;
+  clientId: string;
+  clientName: string;
+  targetHostId?: string;
+  scope: PipiMcpKeyScope;
+  createdAt: string;
+  expiresAt: number;
+}
+
+interface PendingOAuthCode {
+  codeHash: string;
+  userId: string;
+  clientId: string;
+  clientName: string;
+  redirectUri: string;
+  codeChallenge?: string;
+  codeChallengeMethod?: 'S256' | 'plain';
+  scope: PipiMcpKeyScope;
+  targetHostId?: string;
+  resource?: string;
+  expiresAt: number;
+}
+
 interface PersistedAuthState {
   version: number;
   users: PipiUserRecord[];
@@ -125,6 +161,8 @@ interface PersistedAuthState {
   sessions: PipiSessionRecord[];
   devices: PipiDeviceRecord[];
   mcpKeys?: PipiMcpKeyRecord[];
+  oauthClients?: PipiOAuthClientRecord[];
+  oauthRefreshTokens?: PipiOAuthRefreshRecord[];
   managedNodePolicies?: Record<string, ManagedNodePolicy>;
   managedHandoffs?: ManagedHandoffRecord[];
 }
@@ -216,6 +254,8 @@ export class PipiAuthService {
   private sessions = new Map<string, PipiSessionRecord>();
   private devices = new Map<string, PipiDeviceRecord>();
   private mcpKeys = new Map<string, PipiMcpKeyRecord>();
+  private oauthClients = new Map<string, PipiOAuthClientRecord>();
+  private oauthRefreshTokens = new Map<string, PipiOAuthRefreshRecord>();
   private managedNodePolicies = new Map<string, ManagedNodePolicy>();
   private managedHandoffs = new Map<string, ManagedHandoffRecord>();
 
@@ -223,6 +263,7 @@ export class PipiAuthService {
   private readonly deviceFlowsByDeviceCode = new Map<string, PendingDeviceFlow>();
   private readonly deviceFlowsByUserCode = new Map<string, PendingDeviceFlow>();
   private readonly oauthStates = new Map<string, PendingOAuthState>();
+  private readonly pendingOAuthCodes = new Map<string, PendingOAuthCode>();
 
   constructor(options?: AuthServiceOptions) {
     this.inMemory = options?.inMemory ?? false;
@@ -291,6 +332,12 @@ export class PipiAuthService {
       for (const k of parsed.mcpKeys ?? []) {
         if (k?.id && k?.tokenHash) this.mcpKeys.set(k.id, k);
       }
+      for (const c of parsed.oauthClients ?? []) {
+        if (c?.clientId && Array.isArray(c.redirectUris)) this.oauthClients.set(c.clientId, c);
+      }
+      for (const rt of parsed.oauthRefreshTokens ?? []) {
+        if (rt?.tokenHash && rt.expiresAt > now) this.oauthRefreshTokens.set(rt.tokenHash, rt);
+      }
       this.managedNodePolicies = new Map(Object.entries(parsed.managedNodePolicies ?? {}));
       this.managedHandoffs = new Map((parsed.managedHandoffs ?? []).map((handoff) => [handoff.id, handoff]));
     } catch {
@@ -309,6 +356,8 @@ export class PipiAuthService {
         sessions: [...this.sessions.values()].filter((s) => s.expiresAt > Date.now()),
         devices: [...this.devices.values()],
         mcpKeys: [...this.mcpKeys.values()],
+        oauthClients: [...this.oauthClients.values()],
+        oauthRefreshTokens: [...this.oauthRefreshTokens.values()].filter((rt) => rt.expiresAt > Date.now()),
         managedNodePolicies: Object.fromEntries(this.managedNodePolicies),
         managedHandoffs: [...this.managedHandoffs.values()],
       };
@@ -1006,6 +1055,9 @@ export class PipiAuthService {
     const existing = this.mcpKeys.get(keyId);
     if (!existing || existing.userId !== userId) return false;
     this.mcpKeys.delete(keyId);
+    for (const [rtHash, rt] of this.oauthRefreshTokens.entries()) {
+      if (rt.keyId === keyId) this.oauthRefreshTokens.delete(rtHash);
+    }
     this.persist();
     return true;
   }
@@ -1022,5 +1074,240 @@ export class PipiAuthService {
     this.persist();
     const { tokenHash: _, ...pub } = match;
     return { user, key: pub };
+  }
+
+  // MARK: - MCP OAuth 2.1 Provider (RFC 7591 DCR + PKCE S256 + Refresh + Revoke)
+
+  registerOAuthClient(input: {
+    clientName?: string;
+    redirectUris?: unknown;
+    tokenEndpointAuthMethod?: string;
+    scope?: string;
+  }): { ok: true; client: PipiOAuthClientRecord; clientSecret?: string } | { ok: false; error: string; description: string } {
+    if (!Array.isArray(input.redirectUris) || input.redirectUris.length === 0) {
+      return { ok: false, error: 'invalid_redirect_uri', description: 'redirect_uris must be a non-empty array' };
+    }
+    const redirectUris: string[] = [];
+    for (const raw of input.redirectUris) {
+      if (typeof raw !== 'string') {
+        return { ok: false, error: 'invalid_redirect_uri', description: 'redirect_uri must be a string' };
+      }
+      try {
+        const parsed = new URL(raw);
+        const isLocal = parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' || parsed.hostname === '[::1]');
+        const isCustomApp = parsed.protocol !== 'http:' && parsed.protocol !== 'javascript:' && parsed.protocol !== 'data:';
+        if (parsed.protocol !== 'https:' && !isLocal && !isCustomApp) {
+          return { ok: false, error: 'invalid_redirect_uri', description: `Unsupported redirect_uri scheme: ${raw}` };
+        }
+        redirectUris.push(parsed.toString());
+      } catch {
+        return { ok: false, error: 'invalid_redirect_uri', description: `Invalid redirect_uri: ${raw}` };
+      }
+    }
+    const rawMethod = String(input.tokenEndpointAuthMethod ?? 'none');
+    const authMethod: PipiOAuthClientRecord['tokenEndpointAuthMethod'] =
+      rawMethod === 'client_secret_post' || rawMethod === 'client_secret_basic' ? rawMethod : 'none';
+    const clientId = `pipi_oauth_${randomBytes(12).toString('base64url')}`;
+    const clientSecret = authMethod === 'none' ? undefined : `pipi_cs_${randomBytes(24).toString('base64url')}`;
+    const clientName = String(input.clientName ?? 'MCP Client').trim().slice(0, 64) || 'MCP Client';
+    const record: PipiOAuthClientRecord = {
+      clientId,
+      clientSecretHash: clientSecret ? sha256Hex(clientSecret) : undefined,
+      clientName,
+      redirectUris,
+      tokenEndpointAuthMethod: authMethod,
+      scope: String(input.scope ?? 'mcp:control mcp:read').trim().slice(0, 128),
+      createdAt: new Date().toISOString(),
+    };
+    this.oauthClients.set(clientId, record);
+    this.persist();
+    return { ok: true, client: record, clientSecret };
+  }
+
+  getOAuthClient(clientId: string): PipiOAuthClientRecord | null {
+    return this.oauthClients.get(clientId.trim()) ?? null;
+  }
+
+  createOAuthAuthorizationCode(input: {
+    userId: string;
+    clientId: string;
+    redirectUri: string;
+    codeChallenge?: string;
+    codeChallengeMethod?: string;
+    scope?: string;
+    targetHostId?: string;
+    resource?: string;
+  }): { ok: true; code: string } | { ok: false; error: string; description: string } {
+    const client = this.oauthClients.get(input.clientId.trim());
+    if (!client) return { ok: false, error: 'invalid_client', description: 'Unknown client_id' };
+    if (!client.redirectUris.includes(input.redirectUri)) {
+      return { ok: false, error: 'invalid_redirect_uri', description: 'redirect_uri does not match registered client' };
+    }
+    const targetHostId = input.targetHostId?.trim() || undefined;
+    if (targetHostId && ![...this.devices.values()].some((d) => d.userId === input.userId && d.hostId === targetHostId)) {
+      return { ok: false, error: 'invalid_request', description: 'Unknown target device' };
+    }
+    const rawMethod = (input.codeChallengeMethod ?? (input.codeChallenge ? 'S256' : '')).trim();
+    if (input.codeChallenge && rawMethod !== 'S256' && rawMethod !== 'plain') {
+      return { ok: false, error: 'invalid_request', description: 'Only S256 PKCE code_challenge_method is supported' };
+    }
+    const scopeStr = String(input.scope ?? '').toLowerCase();
+    const scope: PipiMcpKeyScope = scopeStr.includes('observe') || (scopeStr.includes('mcp:read') && !scopeStr.includes('mcp:control'))
+      ? 'observe'
+      : 'control';
+    const rawCode = `pipi_code_${randomBytes(24).toString('base64url')}`;
+    const codeHash = sha256Hex(rawCode);
+    this.pendingOAuthCodes.set(codeHash, {
+      codeHash,
+      userId: input.userId,
+      clientId: client.clientId,
+      clientName: client.clientName,
+      redirectUri: input.redirectUri,
+      codeChallenge: input.codeChallenge?.trim() || undefined,
+      codeChallengeMethod: rawMethod === 'plain' ? 'plain' : rawMethod === 'S256' ? 'S256' : undefined,
+      scope,
+      targetHostId,
+      resource: input.resource?.trim() || undefined,
+      expiresAt: Date.now() + 5 * 60 * 1000,
+    });
+    return { ok: true, code: rawCode };
+  }
+
+  exchangeOAuthCode(input: {
+    code: string;
+    clientId: string;
+    clientSecret?: string;
+    redirectUri?: string;
+    codeVerifier?: string;
+  }): { ok: true; accessToken: string; refreshToken: string; expiresIn: number; scope: string } | { ok: false; error: string; description: string } {
+    const codeHash = sha256Hex(input.code.trim());
+    const pending = this.pendingOAuthCodes.get(codeHash);
+    if (!pending) return { ok: false, error: 'invalid_grant', description: 'Authorization code is invalid or already used' };
+    this.pendingOAuthCodes.delete(codeHash);
+    if (pending.expiresAt <= Date.now()) {
+      return { ok: false, error: 'invalid_grant', description: 'Authorization code has expired' };
+    }
+    const client = this.oauthClients.get(pending.clientId);
+    if (!client || client.clientId !== input.clientId.trim()) {
+      return { ok: false, error: 'invalid_client', description: 'client_id mismatch' };
+    }
+    if (client.clientSecretHash) {
+      if (!input.clientSecret || sha256Hex(input.clientSecret) !== client.clientSecretHash) {
+        return { ok: false, error: 'invalid_client', description: 'Invalid client_secret' };
+      }
+    }
+    if (input.redirectUri && input.redirectUri !== pending.redirectUri) {
+      return { ok: false, error: 'invalid_grant', description: 'redirect_uri mismatch' };
+    }
+    if (pending.codeChallenge) {
+      if (!input.codeVerifier) {
+        return { ok: false, error: 'invalid_grant', description: 'Missing PKCE code_verifier' };
+      }
+      const computed = pending.codeChallengeMethod === 'plain'
+        ? input.codeVerifier
+        : createHash('sha256').update(input.codeVerifier).digest('base64url');
+      if (computed !== pending.codeChallenge) {
+        return { ok: false, error: 'invalid_grant', description: 'PKCE code_verifier verification failed' };
+      }
+    }
+    const lowerName = pending.clientName.toLowerCase();
+    const preset = lowerName.includes('gemini') || lowerName.includes('google')
+      ? 'gemini'
+      : lowerName.includes('claude') || lowerName.includes('anthropic')
+        ? 'claude'
+        : lowerName.includes('cursor')
+          ? 'cursor'
+          : 'chatgpt';
+    const safeLabel = pending.clientName.replace(/[^A-Za-z0-9\u4e00-\u9fa5 _.-]/g, '').trim().slice(0, 48) || 'OAuth Client';
+    const created = this.createMcpKey(pending.userId, {
+      name: `${safeLabel} OAuth`,
+      clientPreset: preset,
+      targetHostId: pending.targetHostId,
+      scope: pending.scope,
+    });
+    if (!created.ok) return { ok: false, error: 'server_error', description: created.error };
+    const rawRefresh = `pipi_rt_${randomBytes(32).toString('base64url')}`;
+    const rtHash = sha256Hex(rawRefresh);
+    this.oauthRefreshTokens.set(rtHash, {
+      tokenHash: rtHash,
+      keyId: created.key.id,
+      userId: pending.userId,
+      clientId: pending.clientId,
+      clientName: pending.clientName,
+      targetHostId: pending.targetHostId,
+      scope: pending.scope,
+      createdAt: new Date().toISOString(),
+      expiresAt: Date.now() + 90 * 24 * 60 * 60 * 1000,
+    });
+    this.persist();
+    return {
+      ok: true,
+      accessToken: created.token,
+      refreshToken: rawRefresh,
+      expiresIn: 30 * 24 * 60 * 60,
+      scope: pending.scope === 'observe' ? 'mcp:read' : 'mcp:control',
+    };
+  }
+
+  refreshOAuthToken(input: {
+    refreshToken: string;
+    clientId?: string;
+    clientSecret?: string;
+  }): { ok: true; accessToken: string; refreshToken: string; expiresIn: number; scope: string } | { ok: false; error: string; description: string } {
+    const rtHash = sha256Hex(input.refreshToken.trim());
+    const rt = this.oauthRefreshTokens.get(rtHash);
+    if (!rt || rt.expiresAt <= Date.now()) {
+      return { ok: false, error: 'invalid_grant', description: 'Invalid or expired refresh_token' };
+    }
+    if (input.clientId && input.clientId.trim() !== rt.clientId) {
+      return { ok: false, error: 'invalid_client', description: 'client_id mismatch' };
+    }
+    const client = this.oauthClients.get(rt.clientId);
+    if (client?.clientSecretHash) {
+      if (!input.clientSecret || sha256Hex(input.clientSecret) !== client.clientSecretHash) {
+        return { ok: false, error: 'invalid_client', description: 'Invalid client_secret' };
+      }
+    }
+    const key = this.mcpKeys.get(rt.keyId);
+    if (!key) {
+      this.oauthRefreshTokens.delete(rtHash);
+      this.persist();
+      return { ok: false, error: 'invalid_grant', description: 'Authorization has been revoked' };
+    }
+    const newAccess = `pipi_hub_${randomBytes(32).toString('base64url')}`;
+    key.tokenHash = sha256Hex(newAccess);
+    key.tokenPrefix = `${newAccess.slice(0, 14)}…${newAccess.slice(-4)}`;
+    key.lastUsedAt = new Date().toISOString();
+    this.persist();
+    return {
+      ok: true,
+      accessToken: newAccess,
+      refreshToken: input.refreshToken.trim(),
+      expiresIn: 30 * 24 * 60 * 60,
+      scope: key.scope === 'observe' ? 'mcp:read' : 'mcp:control',
+    };
+  }
+
+  revokeOAuthToken(rawToken: string): void {
+    const token = rawToken.trim();
+    if (!token) return;
+    const hash = sha256Hex(token);
+    if (this.oauthRefreshTokens.has(hash)) {
+      const rt = this.oauthRefreshTokens.get(hash)!;
+      this.oauthRefreshTokens.delete(hash);
+      this.mcpKeys.delete(rt.keyId);
+      this.persist();
+      return;
+    }
+    for (const [id, key] of this.mcpKeys.entries()) {
+      if (key.tokenHash === hash) {
+        this.mcpKeys.delete(id);
+        for (const [rtHash, rt] of this.oauthRefreshTokens.entries()) {
+          if (rt.keyId === id) this.oauthRefreshTokens.delete(rtHash);
+        }
+        this.persist();
+        return;
+      }
+    }
   }
 }

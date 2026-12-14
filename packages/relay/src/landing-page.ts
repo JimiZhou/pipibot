@@ -927,15 +927,15 @@ export function renderBrandDownloadHTML(): string {
         </article>
 
         <article class="dl-card reveal" style="transition-delay: 80ms">
-          <h2>手机端</h2>
-          <p>用手机或平板交代任务，查看进度，确认结果。</p>
-          <a class="btn btn-secondary" href="/app?tab=dispatch">打开我的任务</a>
+          <h2>iOS 端</h2>
+          <p>在 iPhone 上原生对话、语音沟通、一屏查看多端状态。</p>
+          <a class="btn btn-secondary" href="${GITHUB_RELEASES_URL}" target="_blank" rel="noopener">获取 iOS 版</a>
         </article>
 
         <article class="dl-card reveal" style="transition-delay: 160ms">
-          <h2>连接设备</h2>
-          <p>让常开的电脑、服务器或家里的 NAS 一起工作。</p>
-          <a class="btn btn-secondary" href="/login?setup=add">添加设备</a>
+          <h2>设备与 MCP</h2>
+          <p>管理在线设备，一键签发 MCP 接入 ChatGPT、Claude 与 Cursor。</p>
+          <a class="btn btn-secondary" href="/devices">管理设备与 MCP</a>
         </article>
       </div>
     </section>

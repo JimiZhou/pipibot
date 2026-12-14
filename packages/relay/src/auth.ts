@@ -101,12 +101,30 @@ export interface ManagedHandoffRecord {
   updatedAt: string;
 }
 
+export type PipiMcpKeyScope = 'observe' | 'control';
+
+export interface PipiMcpKeyRecord {
+  id: string;
+  userId: string;
+  name: string;
+  clientPreset: string;
+  targetHostId?: string;
+  scope: PipiMcpKeyScope;
+  tokenHash: string;
+  tokenPrefix: string;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export type PipiPublicMcpKey = Omit<PipiMcpKeyRecord, 'tokenHash'>;
+
 interface PersistedAuthState {
   version: number;
   users: PipiUserRecord[];
   oauthLinks: PipiOAuthLink[];
   sessions: PipiSessionRecord[];
   devices: PipiDeviceRecord[];
+  mcpKeys?: PipiMcpKeyRecord[];
   managedNodePolicies?: Record<string, ManagedNodePolicy>;
   managedHandoffs?: ManagedHandoffRecord[];
 }
@@ -197,6 +215,7 @@ export class PipiAuthService {
   private oauthLinks: PipiOAuthLink[] = [];
   private sessions = new Map<string, PipiSessionRecord>();
   private devices = new Map<string, PipiDeviceRecord>();
+  private mcpKeys = new Map<string, PipiMcpKeyRecord>();
   private managedNodePolicies = new Map<string, ManagedNodePolicy>();
   private managedHandoffs = new Map<string, ManagedHandoffRecord>();
 
@@ -269,6 +288,9 @@ export class PipiAuthService {
       for (const d of parsed.devices ?? []) {
         if (d?.id) this.devices.set(d.id, d);
       }
+      for (const k of parsed.mcpKeys ?? []) {
+        if (k?.id && k?.tokenHash) this.mcpKeys.set(k.id, k);
+      }
       this.managedNodePolicies = new Map(Object.entries(parsed.managedNodePolicies ?? {}));
       this.managedHandoffs = new Map((parsed.managedHandoffs ?? []).map((handoff) => [handoff.id, handoff]));
     } catch {
@@ -286,6 +308,7 @@ export class PipiAuthService {
         oauthLinks: this.oauthLinks,
         sessions: [...this.sessions.values()].filter((s) => s.expiresAt > Date.now()),
         devices: [...this.devices.values()],
+        mcpKeys: [...this.mcpKeys.values()],
         managedNodePolicies: Object.fromEntries(this.managedNodePolicies),
         managedHandoffs: [...this.managedHandoffs.values()],
       };
@@ -931,5 +954,73 @@ export class PipiAuthService {
     this.devices.delete(deviceId);
     this.persist();
     return true;
+  }
+
+  // MARK: - Revocable Account / Device-Pinned Hub MCP Keys
+
+  createMcpKey(
+    userId: string,
+    input: {
+      name: string;
+      clientPreset?: string;
+      targetHostId?: string;
+      scope?: PipiMcpKeyScope;
+    },
+  ): { ok: true; key: PipiPublicMcpKey; token: string } | { ok: false; error: string } {
+    const name = input.name.trim();
+    if (!/^[A-Za-z0-9\u4e00-\u9fa5][A-Za-z0-9\u4e00-\u9fa5 _.-]{0,63}$/.test(name)) {
+      return { ok: false, error: 'invalid_name' };
+    }
+    const targetHostId = input.targetHostId?.trim() || undefined;
+    if (targetHostId && ![...this.devices.values()].some((d) => d.userId === userId && d.hostId === targetHostId)) {
+      return { ok: false, error: 'unknown_device' };
+    }
+    const scope: PipiMcpKeyScope = input.scope === 'observe' ? 'observe' : 'control';
+    const clientPreset = (input.clientPreset?.trim() || 'chatgpt').slice(0, 32);
+    const token = `pipi_hub_${randomBytes(32).toString('base64url')}`;
+    const record: PipiMcpKeyRecord = {
+      id: `mcpk_${randomUUID().slice(0, 10)}`,
+      userId,
+      name,
+      clientPreset,
+      targetHostId,
+      scope,
+      tokenHash: sha256Hex(token),
+      tokenPrefix: `${token.slice(0, 14)}…${token.slice(-4)}`,
+      createdAt: new Date().toISOString(),
+    };
+    this.mcpKeys.set(record.id, record);
+    this.persist();
+    const { tokenHash: _, ...publicKey } = record;
+    return { ok: true, key: publicKey, token };
+  }
+
+  listMcpKeys(userId: string): PipiPublicMcpKey[] {
+    return [...this.mcpKeys.values()]
+      .filter((k) => k.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map(({ tokenHash: _, ...pub }) => pub);
+  }
+
+  revokeMcpKey(userId: string, keyId: string): boolean {
+    const existing = this.mcpKeys.get(keyId);
+    if (!existing || existing.userId !== userId) return false;
+    this.mcpKeys.delete(keyId);
+    this.persist();
+    return true;
+  }
+
+  authenticateMcpKey(rawToken: string | null | undefined): { user: PipiUserRecord; key: PipiPublicMcpKey } | null {
+    const token = rawToken?.trim();
+    if (!token || !token.startsWith('pipi_hub_')) return null;
+    const hash = sha256Hex(token);
+    const match = [...this.mcpKeys.values()].find((k) => k.tokenHash === hash);
+    if (!match) return null;
+    const user = this.users.get(match.userId);
+    if (!user) return null;
+    match.lastUsedAt = new Date().toISOString();
+    this.persist();
+    const { tokenHash: _, ...pub } = match;
+    return { user, key: pub };
   }
 }

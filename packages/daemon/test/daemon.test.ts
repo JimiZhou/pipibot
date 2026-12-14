@@ -947,11 +947,11 @@ describe('PipiBot V1 Mac Resident Daemon (@pipibot/daemon)', () => {
     assert.equal(boxRes.status, 200);
     assert.equal(boxRes.data.allPassed, true);
 
-    // 8. Unified 5-Tab Mobile PWA served directly from Daemon Hub
+    // 8. Local Daemon Status & Console link served at /mobile
     const mobileRes = await fetch(`${baseUrl}/mobile`);
     assert.equal(mobileRes.status, 200);
     const mobileHtml = await mobileRes.text();
-    assert.ok(mobileHtml.includes('E2EERelayTransport') && mobileHtml.includes('PiPiBot'));
+    assert.ok(mobileHtml.includes('https://pipibot.jimizhou.com/devices') && mobileHtml.includes('PiPiBot'));
   });
 
   test('Phase 2 Board Coordination REST API & Bounded MCP tools coordinate external harnesses safely', async () => {

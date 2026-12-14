@@ -97,6 +97,17 @@ interface HostRoom {
 }
 
 const mcpVersions = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'];
+const OBSERVE_MCP_TOOLS: Record<string, true> = {
+  node_info: true,
+  list_sessions: true,
+  get_session: true,
+  read_file: true,
+  read_lines: true,
+  search_text: true,
+  list_directory: true,
+  git_status: true,
+  git_diff: true,
+};
 
 interface ConnMeta {
   ws: MinimalWebSocket;
@@ -380,10 +391,14 @@ export class PipiE2EERelayServer {
       return this.sendJson(res, 403, { error: 'invalid_origin' });
     }
     if (req.method !== 'POST') return this.sendJson(res, 405, { error: 'post_required' }, { Allow: 'POST' });
-    const user = this.auth.authenticateToken(this.extractSessionToken(req));
+    const rawBearer = this.extractSessionToken(req);
+    const hubAuth = this.auth.authenticateMcpKey(rawBearer);
+    const user = hubAuth?.user ?? this.auth.authenticateToken(rawBearer);
     if (!user) {
       return this.sendJson(res, 401, { error: 'invalid_token' }, { 'WWW-Authenticate': 'Bearer' });
     }
+    const pinnedHostId = hubAuth?.key.targetHostId;
+    const readOnlyKey = hubAuth?.key.scope === 'observe';
     let rpc: { jsonrpc?: string; id?: string | number; method?: string; params?: { protocolVersion?: string; name?: string; arguments?: Record<string, unknown> } };
     try {
       rpc = JSON.parse(await this.readBodyText(req));
@@ -445,7 +460,8 @@ export class PipiE2EERelayServer {
     if (method !== 'tools/call') {
       return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
     }
-    const devices = this.deviceDirectory(user.id);
+    const allDevices = this.deviceDirectory(user.id);
+    const devices = pinnedHostId ? allDevices.filter((d) => d.hostId === pinnedHostId) : allDevices;
     if (params?.name === 'list_devices') {
       const summary = devices.map((d) => ({
         hostId: d.hostId,
@@ -457,15 +473,22 @@ export class PipiE2EERelayServer {
       return this.sendJson(res, 200, {
         jsonrpc: '2.0',
         id,
-        result: { content: [{ type: 'text', text: JSON.stringify({ devices: summary }) }] },
+        result: { content: [{ type: 'text', text: JSON.stringify({ devices: summary, pinnedHostId: pinnedHostId ?? null }) }] },
       });
     }
     if (params?.name === 'call_device_tool') {
       const args = (params.arguments ?? {}) as { device?: string; tool?: string; arguments?: Record<string, unknown>; token?: string };
-      const query = String(args.device ?? '').trim();
+      const query = String(args.device ?? pinnedHostId ?? '').trim();
       const toolName = String(args.tool ?? '').trim();
       if (!query || !toolName) {
         return this.sendJson(res, 200, { jsonrpc: '2.0', id, error: { code: -32602, message: 'device and tool are required' } });
+      }
+      if (readOnlyKey && !OBSERVE_MCP_TOOLS[toolName]) {
+        return this.sendJson(res, 200, {
+          jsonrpc: '2.0',
+          id,
+          result: { isError: true, content: [{ type: 'text', text: JSON.stringify({ error: 'tool_forbidden_by_readonly_key', tool: toolName }) }] },
+        });
       }
       const onlineHosts = devices.filter((d) => {
         const sock = this.rooms.get(d.hostId)?.hostSocket;
@@ -622,6 +645,45 @@ export class PipiE2EERelayServer {
     const mcpAdmin = /^\/api\/devices\/([a-zA-Z0-9_-]{8,64})\/mcp$/.exec(path);
     if (mcpAdmin && (method === 'GET' || method === 'PUT')) return this.handleMcpAdmin(req, res, mcpAdmin[1]!);
 
+    if (path === '/api/mcp/keys' && (method === 'GET' || method === 'POST')) {
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.headers.origin && req.headers.origin !== this.resolveRequestOrigin(req)) {
+        return this.sendJson(res, 403, { error: 'invalid_origin' });
+      }
+      const user = this.auth.authenticateToken(this.extractSessionToken(req));
+      if (!user) return this.sendJson(res, 401, { ok: false, error: 'unauthenticated' });
+      if (method === 'GET') {
+        return this.sendJson(res, 200, { ok: true, keys: this.auth.listMcpKeys(user.id) });
+      }
+      const body = await this.readJsonBody(req);
+      const created = this.auth.createMcpKey(user.id, {
+        name: String(body.name ?? ''),
+        clientPreset: typeof body.clientPreset === 'string' ? body.clientPreset : undefined,
+        targetHostId: typeof body.targetHostId === 'string' && body.targetHostId.trim() ? body.targetHostId.trim() : undefined,
+        scope: body.scope === 'observe' ? 'observe' : 'control',
+      });
+      if (!created.ok) return this.sendJson(res, 400, created);
+      const origin = this.resolveRequestOrigin(req);
+      return this.sendJson(res, 200, {
+        ok: true,
+        key: created.key,
+        token: created.token,
+        endpointUrl: `${origin}/mcp`,
+      });
+    }
+
+    const delMcpKey = /^\/api\/mcp\/keys\/([a-zA-Z0-9_-]{6,64})$/.exec(path);
+    if (delMcpKey && method === 'DELETE') {
+      res.setHeader('Cache-Control', 'no-store');
+      if (req.headers.origin && req.headers.origin !== this.resolveRequestOrigin(req)) {
+        return this.sendJson(res, 403, { error: 'invalid_origin' });
+      }
+      const user = this.auth.authenticateToken(this.extractSessionToken(req));
+      if (!user) return this.sendJson(res, 401, { ok: false, error: 'unauthenticated' });
+      const removed = this.auth.revokeMcpKey(user.id, delMcpKey[1]!);
+      return this.sendJson(res, removed ? 200 : 404, { ok: removed });
+    }
+
     if (path === '/healthz') {
       this.sendJson(res, 200, { ok: true, service: 'pipibot-relay', zeroKnowledgeE2EE: true, ...this.getStats() });
       return;
@@ -749,7 +811,15 @@ export class PipiE2EERelayServer {
         const { version, mcpAdmin, appliedRevision, autoUpgradeEnabled } = node;
         return [[hostId, { version, mcpAdmin, appliedRevision, autoUpgradeEnabled }]];
       }));
-      this.sendJson(res, 200, { ok: true, user, devices, accessToken: token, managedNodes, managedNodePolicy: this.auth.getManagedNodePolicy(user.id) }, {
+      this.sendJson(res, 200, {
+        ok: true,
+        user,
+        devices,
+        mcpKeys: this.auth.listMcpKeys(user.id),
+        accessToken: token,
+        managedNodes,
+        managedNodePolicy: this.auth.getManagedNodePolicy(user.id),
+      }, {
         'Cache-Control': 'no-store',
       });
       return;
@@ -1164,7 +1234,7 @@ export class PipiE2EERelayServer {
       return;
     }
 
-    if (path === '/login' || path === '/devices') {
+    if (path === '/login' || path === '/devices' || path === '/mcp-hub') {
       res.writeHead(200, {
         'Content-Type': 'text/html; charset=utf-8',
         'Cache-Control': 'no-store',

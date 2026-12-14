@@ -120,8 +120,7 @@ test('PipiE2EERelayServer serves universal 5-Tab PWA, relays opaque E2EE & WebRT
     assert.equal(downloadRes.status, 200);
     const downloadHtml = await downloadRes.text();
     assert.ok(downloadHtml.includes('macOS'));
-    assert.ok(downloadHtml.includes('/login?setup=add'));
-    assert.ok(downloadHtml.includes('/app?tab=dispatch'));
+    assert.ok(downloadHtml.includes('/devices'));
     assert.ok(downloadHtml.includes('https://github.com/JimiZhou/pipibot/releases'));
 
     // Verify real static PNG assets & path traversal protection
@@ -150,10 +149,9 @@ test('PipiE2EERelayServer serves universal 5-Tab PWA, relays opaque E2EE & WebRT
     const pwaRes = await fetch(`${baseHttp}/c/${host.hostId}`);
     assert.equal(pwaRes.status, 200);
     const pwaHtml = await pwaRes.text();
-    assert.ok(pwaHtml.includes('Companion'));
-    assert.ok(pwaHtml.includes('E2EERelayTransport'));
-    assert.ok(pwaHtml.includes('RTCPeerConnection'));
-    assert.ok(pwaHtml.includes('renderColoredDiff'));
+    assert.ok(pwaHtml.includes('PiPiBot'));
+    assert.ok(pwaHtml.includes('id="viewDevices"'));
+    assert.ok(pwaHtml.includes('id="viewMcp"'));
 
     const appRes = await fetch(`${baseHttp}/app`);
     assert.equal(appRes.status, 200);
@@ -340,37 +338,91 @@ test('PipiE2EERelayServer unified auth (Email OTP + Device Flow + Device Registr
   }
 });
 
-test('Dual-perspective WebUI renders Primary Control Node + Herdr Harness TUI + Remote Browser viewport with valid JS', async () => {
-  const relay = new PipiE2EERelayServer({ host: '127.0.0.1', port: 0 });
+test('Device & MCP Hub Web Console renders cleanly with valid JS and supports revocable Hub MCP Keys for ChatGPT/Claude', async () => {
+  const relay = new PipiE2EERelayServer({
+    host: '127.0.0.1',
+    port: 0,
+    auth: { inMemory: true, exposeDevOtp: true },
+  });
   const { port } = await relay.start();
+  const baseHttp = `http://127.0.0.1:${port}`;
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/app`);
-    assert.equal(res.status, 200);
-    const html = await res.text();
+    // 1. /app, /devices, /login all serve the focused Device & MCP Console with valid JS
+    for (const route of ['/app', '/devices', '/login']) {
+      const res = await fetch(`${baseHttp}${route}`);
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.ok(html.includes('id="viewDevices"'));
+      assert.ok(html.includes('id="viewMcp"'));
+      assert.ok(html.includes('id="mcpModal"'));
+      assert.ok(html.includes('data-fmt="chatgpt"'));
+      const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
+      assert.ok(scriptMatch?.[1]);
+      assert.doesNotThrow(() => new Function(scriptMatch[1]!));
+    }
 
-    // Primary Control Node default perspective + Herdr TUI tab
-    assert.ok(html.includes('data-root-tab="master" type="button">对话'));
-    assert.ok(html.includes('<details id="work-options">'));
-    assert.ok(html.includes('data-root-tab="herdr" type="button">终端'));
-    assert.ok(html.includes('id="pane-master"'));
-    assert.ok(html.includes('id="pane-herdr"'));
-    assert.ok(html.includes('id="pane-dispatch"'));
-    assert.ok(html.includes('id="dispatch-history"'));
+    // 2. Sign in, register two devices, and issue a device-pinned read-only Hub MCP key
+    const auth = relay.getAuthService();
+    const { devCode } = await auth.sendEmailOtp('hub-mcp@pipibot.dev');
+    assert.ok(devCode);
+    const { accessToken } = auth.verifyEmailOtp('hub-mcp@pipibot.dev', devCode);
+    assert.ok(accessToken);
+    const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` };
 
-    // Native ANSI streaming + raw PTY keystrokes + Remote Headless Browser CDP viewport
-    assert.ok(html.includes('renderAnsiHtml'));
-    assert.ok(html.includes('agent_stream'));
-    assert.ok(html.includes('browser_frame'));
-    assert.ok(html.includes('/api/agents/run'));
-    assert.ok(html.includes('/api/browser/launch'));
-    assert.ok(html.includes('/api/browser/action'));
-    assert.ok(html.includes('data-sview="split"'));
-    assert.ok(html.includes('data-rawkey="ctrlc"'));
+    await fetch(`${baseHttp}/api/devices/register`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'MacBook Pro', platform: 'macos', hostId: 'mac_host_1234', hostPubKey: 'pk1' }),
+    });
+    await fetch(`${baseHttp}/api/devices/register`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Home Linux', platform: 'linux', hostId: 'lin_host_5678', hostPubKey: 'pk2' }),
+    });
 
-    // Ensure embedded client script parses cleanly
-    const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
-    assert.ok(scriptMatch?.[1]);
-    assert.doesNotThrow(() => new Function(scriptMatch[1]!));
+    const createRes = await fetch(`${baseHttp}/api/mcp/keys`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'chatgpt-mac', clientPreset: 'chatgpt', targetHostId: 'mac_host_1234', scope: 'observe' }),
+    });
+    assert.equal(createRes.status, 200);
+    const created = (await createRes.json()) as { ok: boolean; token: string; endpointUrl: string; key: { id: string; targetHostId?: string } };
+    assert.equal(created.ok, true);
+    assert.ok(created.token.startsWith('pipi_hub_'));
+    assert.equal(created.key.targetHostId, 'mac_host_1234');
+
+    // 3. Call POST /mcp with the issued Hub key: list_devices returns ONLY pinned device
+    const mcpListRes = await fetch(`${baseHttp}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'list_devices', arguments: {} } }),
+    });
+    assert.equal(mcpListRes.status, 200);
+    const mcpListBody = (await mcpListRes.json()) as { result: { content: Array<{ text: string }> } };
+    const parsedDevices = JSON.parse(mcpListBody.result.content[0]!.text) as { devices: Array<{ hostId: string }>; pinnedHostId: string };
+    assert.equal(parsedDevices.pinnedHostId, 'mac_host_1234');
+    assert.equal(parsedDevices.devices.length, 1);
+    assert.equal(parsedDevices.devices[0]!.hostId, 'mac_host_1234');
+
+    // 4. Read-only key blocks mutating tools like run_shell
+    const mcpBlockedRes = await fetch(`${baseHttp}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'call_device_tool', arguments: { tool: 'run_shell', arguments: { command: 'whoami' } } } }),
+    });
+    const blockedBody = (await mcpBlockedRes.json()) as { result: { isError?: boolean; content: Array<{ text: string }> } };
+    assert.equal(blockedBody.result.isError, true);
+    assert.ok(blockedBody.result.content[0]!.text.includes('tool_forbidden_by_readonly_key'));
+
+    // 5. Revoke key -> subsequent POST /mcp returns 401
+    const revokeRes = await fetch(`${baseHttp}/api/mcp/keys/${created.key.id}`, { method: 'DELETE', headers });
+    assert.equal(revokeRes.status, 200);
+    const afterRevoke = await fetch(`${baseHttp}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${created.token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'ping' }),
+    });
+    assert.equal(afterRevoke.status, 401);
   } finally {
     await relay.stop();
   }
